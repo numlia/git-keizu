@@ -76,6 +76,18 @@ const mocks = vi.hoisted(() => {
   const diffDocProviderInstance = { current: null as object | null };
   const diffDocProviderConstruct = vi.fn();
   const diffDocProviderDispose = vi.fn();
+  const savedDiffsInstance = createDisposable("saved-files");
+  const savedDiffsRegistration = createDisposable("saved-file-registration");
+  const SavedDiffFileSystemMock = Object.assign(
+    vi.fn(function () {
+      return savedDiffsInstance;
+    }),
+    { scheme: "git-keizu-saved" }
+  );
+  const registerFileSystemProvider = vi.fn(
+    (_scheme: string, _provider: typeof savedDiffsInstance, _options: object) =>
+      savedDiffsRegistration
+  );
   const createOutputChannel = vi.fn(() => outputChannel);
   const registerCommand = vi.fn(
     (
@@ -166,6 +178,7 @@ const mocks = vi.hoisted(() => {
     ExtensionStateMock,
     MockUri,
     RepoManagerMock,
+    SavedDiffFileSystemMock,
     StatusBarItemMock,
     avatarManagerInstance,
     commandDisposables,
@@ -187,8 +200,11 @@ const mocks = vi.hoisted(() => {
     onDidChangeConfiguration,
     outputChannel,
     registerCommand,
+    registerFileSystemProvider,
     registerTextDocumentContentProvider,
     repoManagerInstance,
+    savedDiffsInstance,
+    savedDiffsRegistration,
     statusBarItemInstance,
     textDocumentDisposable
   };
@@ -204,6 +220,7 @@ vi.mock("vscode", () => ({
   },
   workspace: {
     onDidChangeConfiguration: mocks.onDidChangeConfiguration,
+    registerFileSystemProvider: mocks.registerFileSystemProvider,
     registerTextDocumentContentProvider: mocks.registerTextDocumentContentProvider
   }
 }));
@@ -228,6 +245,10 @@ vi.mock("../../src/gitGraphView", () => mocks.gitKeizuViewModule);
 
 vi.mock("../../src/repoManager", () => ({
   RepoManager: mocks.RepoManagerMock
+}));
+
+vi.mock("../../src/savedDiffFileSystem", () => ({
+  SavedDiffFileSystem: mocks.SavedDiffFileSystemMock
 }));
 
 vi.mock("../../src/statusBarItem", () => ({
@@ -259,7 +280,7 @@ const LOG_FAILED_MESSAGE = "log failed";
 const SHOW_FAILED_MESSAGE = "show failed";
 const CLEAR_FAILED_MESSAGE = "clear failed";
 const REFRESH_FAILED_MESSAGE = "refresh failed";
-const DEFAULT_SUBSCRIPTION_PUSH_RESULT = 8;
+const DEFAULT_SUBSCRIPTION_PUSH_RESULT = 10;
 const MICROTASK_FLUSH_ROUNDS = 5;
 const ZERO_CALLS = 0;
 const ONE_CALL = 1;
@@ -545,6 +566,8 @@ describe("extension", () => {
           DIFF_DOC_PROVIDER_SCHEME,
           getDiffDocProviderInstance()
         );
+        expect(mocks.SavedDiffFileSystemMock).toHaveBeenCalledTimes(ONE_CALL);
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledWith(expect.any(Function));
         expect(context.subscriptions.push).toHaveBeenCalledTimes(ONE_CALL);
@@ -554,6 +577,8 @@ describe("extension", () => {
           getCommandDisposable(CLEAR_AVATAR_CACHE_COMMAND),
           getDiffDocProviderInstance(),
           getTextDocumentDisposable(),
+          mocks.savedDiffsInstance,
+          mocks.savedDiffsRegistration,
           getConfigurationDisposable(),
           mocks.avatarManagerInstance,
           mocks.repoManagerInstance
@@ -614,6 +639,7 @@ describe("extension", () => {
         // Then: the same Error and message are propagated and the activation log is never written
         expect(mocks.registerCommand).toHaveBeenCalledTimes(TWO_COMMANDS);
         expect(mocks.registerTextDocumentContentProvider).toHaveBeenCalledTimes(ONE_CALL);
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledTimes(ONE_CALL);
         expect(pushMock).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.outputChannel.appendLine).not.toHaveBeenCalled();
@@ -743,9 +769,44 @@ describe("extension", () => {
         expect(mocks.diffDocProviderDispose).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.avatarManagerInstance.dispose).toHaveBeenCalledTimes(ONE_CALL);
       });
+
+      // @see docs/testing/perspectives/src/extension-test.md (S12)
+      // Case: TC-041
+      it("registers read-only saved files and disposes both the registration and provider", async () => {
+        const context = await activateExtension();
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledExactlyOnceWith(
+          "git-keizu-saved",
+          mocks.savedDiffsInstance,
+          { isReadonly: true, isCaseSensitive: true }
+        );
+        const subscriptions = getPushedSubscriptions(context) as vscode.Disposable[];
+        expect(subscriptions).toContain(mocks.savedDiffsInstance);
+        expect(subscriptions).toContain(mocks.savedDiffsRegistration);
+        for (const subscription of subscriptions) subscription.dispose();
+        expect(mocks.savedDiffsInstance.dispose).toHaveBeenCalledOnce();
+        expect(mocks.savedDiffsRegistration.dispose).toHaveBeenCalledOnce();
+      });
     });
 
     describe("git-keizu.view command", () => {
+      // @see docs/testing/perspectives/src/extension-test.md (S12)
+      // Case: TC-042
+      it("shares the registered provider and preserves each original SCM root across launches", async () => {
+        await activateExtension();
+        const rootUri = vscode.Uri.file(DEFAULT_REPO_PATH);
+        const otherRoot = vscode.Uri.file("/other");
+        invokeViewCommand();
+        invokeViewCommand({ rootUri });
+        invokeViewCommand({ rootUri: otherRoot });
+        const [, registered] = mocks.registerFileSystemProvider.mock.calls[0];
+        const launches = mocks.createOrShow.mock.calls;
+        expect(launches).toHaveLength(3);
+        for (const call of launches) expect(call[5]).toBe(registered);
+        expect(launches[0][6]).toBeUndefined();
+        expect(launches[1][6]).toBe(rootUri);
+        expect(launches[2][6]).toBe(otherRoot);
+      });
+
       it("TC-006: forwards a Uri argument as rootUri to GitKeizuView.createOrShow", async () => {
         // Case: TC-006
         // Given: activate registers the view command and the command is invoked with a Uri argument
@@ -763,6 +824,7 @@ describe("extension", () => {
           mocks.extensionStateInstance,
           mocks.avatarManagerInstance,
           mocks.repoManagerInstance,
+          mocks.savedDiffsInstance,
           rootUri
         );
       });
@@ -784,6 +846,7 @@ describe("extension", () => {
           mocks.extensionStateInstance,
           mocks.avatarManagerInstance,
           mocks.repoManagerInstance,
+          mocks.savedDiffsInstance,
           rootUri
         );
       });
@@ -807,6 +870,7 @@ describe("extension", () => {
             mocks.extensionStateInstance,
             mocks.avatarManagerInstance,
             mocks.repoManagerInstance,
+            mocks.savedDiffsInstance,
             undefined
           );
         }
@@ -831,6 +895,7 @@ describe("extension", () => {
             mocks.extensionStateInstance,
             mocks.avatarManagerInstance,
             mocks.repoManagerInstance,
+            mocks.savedDiffsInstance,
             undefined
           );
         }
