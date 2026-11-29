@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-11-29
+
+This release fixes the file diffs opened from a comparison between a commit and **Uncommitted Changes**, which could show two committed versions instead of your working-tree changes.
+
+### Fixed
+
+- **Comparing a commit with Uncommitted Changes**: The file list showed the working-tree changes, but opening a file could compare two committed versions. The diff now shows the selected commit on the left and the file as last saved on disk on the right, whichever row you select first, and the tab title follows the same order. An added file opens with an empty left side and a deleted file with an empty right side. A renamed file compares its old path in the commit with the saved file at its new path.
+- **Saved contents in that comparison**: The right side is a read-only copy taken when the diff opens, so unsaved edits in the file's editor are neither shown nor changed. Save the file and open the diff again to see the new contents. A diff that is already open keeps the contents it captured.
+- **Text encoding of the saved side**: The saved side is decoded with the encoding settings that apply to the original file, such as a folder-specific `files.encoding` or encoding guessing. On VS Code 1.100 or later, it also follows an encoding you chose for the open file.
+
 ## [1.10.0] - 2026-11-28
 
 ### Added
@@ -751,7 +761,8 @@ This release is a codebase-wide correctness and robustness pass: 32 defects foun
 
 Initial release as Git Keizu — forked from [neo-git-graph](https://github.com/asispts/neo-git-graph) (originally [Git Graph](https://github.com/mhutchie/vscode-git-graph) by mhutchie, MIT).
 
-[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/numlia/git-keizu/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/numlia/git-keizu/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/numlia/git-keizu/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/numlia/git-keizu/compare/v1.7.1...v1.8.0
