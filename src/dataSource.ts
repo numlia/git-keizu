@@ -57,6 +57,9 @@ import {
   GitUnsavedChanges,
   HistorySearchValidation,
   isWorktreeHistoryMatch,
+  MAX_COMMIT_LOAD_COUNT,
+  MIN_COMMIT_LOAD_COUNT,
+  normalizeCommitLoadCount,
   ProbeInput,
   ProbeResult,
   PushPreparation,
@@ -412,7 +415,13 @@ export class DataSource {
     const token = ++this.historySequence;
     this.historyPage = undefined;
     const query = { repo, branches, authors, showRemoteBranches, commitOrdering, extraStarts };
-    return (await this.readGraphWindow(query, maxCommits, token)).load;
+    return (
+      await this.readGraphWindow(
+        query,
+        normalizeCommitLoadCount(maxCommits, MIN_COMMIT_LOAD_COUNT),
+        token
+      )
+    ).load;
   }
 
   private async readGraphInputs(query: FileGraphQuery, signal?: AbortSignal) {
@@ -1304,51 +1313,62 @@ export class DataSource {
       result.code === 129 &&
       result.stderr.startsWith("error: unknown switch `z'")
     ) {
-      const [legacy, gitPath] = await Promise.all([
+      const [legacy, registry] = await Promise.all([
         this.spawnGitProcess(args, repo, signal),
-        this.spawnGitProcess(
-          ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-          repo,
-          signal
-        )
+        this.readWorktreeRegistry(repo, signal)
       ]);
-      if (
-        legacy.kind !== "exit" ||
-        legacy.code !== 0 ||
-        legacy.stderr ||
-        gitPath.kind !== "exit" ||
-        gitPath.code !== 0 ||
-        !gitPath.stdout.endsWith("\n")
-      )
+      if (legacy.kind !== "exit" || legacy.code !== 0 || legacy.stderr || !registry)
         return parseCheckedWorktreeList("");
-      const commonDir = gitPath.stdout.slice(0, -1);
-      if (!path.isAbsolute(commonDir)) return parseCheckedWorktreeList("");
-      // Legacy Git strips the final /.git from the canonical common directory for its first record.
-      const mainPath = commonDir.replace(/\/\.git$/, "");
-      const admin = path.join(commonDir, "worktrees");
-      try {
-        const links = new Set<string>();
-        for (const entry of await readdir(admin, { withFileTypes: true })) {
-          if (!entry.isDirectory()) continue;
-          const dir = path.join(admin, entry.name);
-          const backlink = strictUtf8.decode(await readFile(path.join(dir, "gitdir")));
-          const gitdir = backlink.slice(0, -1);
-          if (!backlink.endsWith("\n") || path.basename(gitdir) !== ".git")
-            return parseCheckedWorktreeList("");
-          const linked = path.dirname(path.resolve(dir, gitdir));
-          links.add(process.platform === "win32" ? linked.split(path.sep).join("/") : linked);
-        }
-        return parseLegacyWorktreeList(legacy.stdout, mainPath, links);
-      } catch (error) {
-        const fsError = error as NodeJS.ErrnoException;
-        if (fsError.code === "ENOENT" && fsError.path === admin)
-          return parseLegacyWorktreeList(legacy.stdout, mainPath, new Set());
-        return parseCheckedWorktreeList("");
-      }
+      return parseLegacyWorktreeList(legacy.stdout, registry.mainPath, registry.links);
     }
     if (result.kind !== "exit" || result.code !== 0) return parseCheckedWorktreeList("");
     const listing = parseCheckedWorktreeList(result.stdout, "\0");
-    return { ...listing, complete: listing.complete && result.stderr === "" };
+    if (!listing.complete || result.stderr) return { ...listing, complete: false };
+    // Git can silently skip a linked checkout whose administrative backlink is unreadable.
+    const registry = await this.readWorktreeRegistry(repo, signal);
+    const linked = result.stdout
+      .split("\0\0")
+      .slice(1, -1)
+      .map((record) => record.slice("worktree ".length, record.indexOf("\0")));
+    return {
+      ...listing,
+      complete:
+        !!registry &&
+        linked.length === registry.links.size &&
+        linked.every((name) => registry.links.has(name))
+    };
+  }
+
+  private async readWorktreeRegistry(repo: string, signal?: AbortSignal) {
+    const location = await this.runGitQuery(
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      repo,
+      signal
+    );
+    if (location.kind !== "ok" || !location.stdout.endsWith("\n")) return null;
+    const commonDir = location.stdout.slice(0, -1);
+    if (!path.isAbsolute(commonDir)) return null;
+    const admin = path.join(commonDir, "worktrees");
+    const links = new Set<string>();
+    try {
+      for (const entry of await readdir(admin, { withFileTypes: true })) {
+        if (signal?.aborted) return null;
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(admin, entry.name);
+        const backlink = strictUtf8.decode(await readFile(path.join(dir, "gitdir")));
+        const gitdir = backlink.slice(0, -1);
+        if (!backlink.endsWith("\n") || path.basename(gitdir) !== ".git") return null;
+        const linked = path.dirname(path.resolve(dir, gitdir));
+        const name = process.platform === "win32" ? linked.split(path.sep).join("/") : linked;
+        if (links.has(name)) return null;
+        links.add(name);
+      }
+    } catch (error) {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError.code !== "ENOENT" || fsError.path !== admin) return null;
+    }
+    // Legacy Git strips the final /.git from its common directory for the first record.
+    return { mainPath: commonDir.replace(/\/\.git$/, ""), links };
   }
 
   public addWorktree(repo: string, path: string, branchName: string, commitHash?: string) {
@@ -1807,6 +1827,7 @@ export class DataSource {
     if (
       !Number.isSafeInteger(depth) ||
       depth < 1 ||
+      depth > MAX_COMMIT_LOAD_COUNT ||
       (appliedRows === null) !== (prefix === null) ||
       appliedRows?.kind === "unavailable" ||
       (prefix && prefix.hashes.length > depth)
@@ -1945,7 +1966,8 @@ export class DataSource {
     const attempt = this.fileHistoryAttempts.get(signal);
     const proof = attempt?.proof;
     if (!attempt || !proof || proof.id !== proofId) return { kind: "cancelled" };
-    if (!Number.isSafeInteger(depth) || depth < 1) return { kind: "error" };
+    if (!Number.isSafeInteger(depth) || depth < 1 || depth > MAX_COMMIT_LOAD_COUNT)
+      return { kind: "error" };
     try {
       const invalid = await this.verifyFileCandidates([...attempt.exhausted, proof], signal);
       if (invalid) return { kind: invalid };
@@ -2168,6 +2190,7 @@ export class DataSource {
       !page ||
       page.token !== request.pageToken ||
       !Number.isSafeInteger(maxCommits) ||
+      maxCommits > MAX_COMMIT_LOAD_COUNT ||
       maxCommits <= page.loaded ||
       page.query !==
         historyQuery(
@@ -2377,7 +2400,7 @@ export class DataSource {
 
   private getAuthors(repo: string, signal?: AbortSignal, fallback: string[] | null = []) {
     return this.spawnGit<string[] | null>(
-      ["shortlog", UTF8_OUTPUT_OPTION, "-s", "HEAD"],
+      ["shortlog", UTF8_OUTPUT_OPTION, "-s", "HEAD", "--"],
       repo,
       (stdout) => {
         const lines = stdout.split(eolRegex);
@@ -2490,7 +2513,44 @@ export class DataSource {
       repo,
       signal
     );
-    return { stashes, complete: count.kind === "ok" && count.stdout === `${stashes.length}\n` };
+    if (count.kind !== "ok" || count.stdout !== `${stashes.length}\n`)
+      return { stashes, complete: false };
+    return { stashes, complete: await this.verifyStashReflog(repo, stashes, signal) };
+  }
+
+  private async verifyStashReflog(
+    repo: string,
+    stashes: readonly GitStash[],
+    signal?: AbortSignal
+  ) {
+    const location = await this.runGitQuery(
+      ["rev-parse", "--git-path", "logs/refs/stash"],
+      repo,
+      signal
+    );
+    if (location.kind !== "ok" || !location.stdout.endsWith("\n") || location.stdout.length < 2)
+      return false;
+    try {
+      // Both Git projections skip malformed lines. Compare every raw record with its displayed stash.
+      const raw = await readFile(path.resolve(repo, location.stdout.slice(0, -1)), {
+        encoding: "latin1",
+        signal
+      });
+      const records = raw.split("\n");
+      if (records.pop() !== "" || records.length !== stashes.length) return false;
+      return records.every((line, i) => {
+        const hash = stashes[stashes.length - 1 - i].hash;
+        return (
+          FULL_OBJECT_ID.test(line.slice(0, hash.length)) &&
+          line.startsWith(` ${hash} `, hash.length)
+        );
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+      // Reftable stores reflogs in its tables. Its records were checked through the Git reads above.
+      const format = await this.runGitQuery(["rev-parse", "--show-ref-format"], repo, signal);
+      return format.kind === "ok" && format.stdout === "reftable\n";
+    }
   }
 
   private buildDiffStatArgs(statOption: string, ...refs: string[]): string[] {

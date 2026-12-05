@@ -52,6 +52,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("vscode", () => ({
   window: {
+    createQuickPick: vi.fn(() => ({
+      show: vi.fn(),
+      dispose: vi.fn(),
+      onDidHide: vi.fn(() => ({ dispose: vi.fn() }))
+    })),
     createWebviewPanel: vi.fn(() => ({
       webview: {
         onDidReceiveMessage: vi.fn((handler: (msg: unknown) => Promise<void>) => {
@@ -1531,6 +1536,24 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       );
     });
     // Case: TC-440
+    it("boots with the ordinary saved repository when superseded before listener readiness", async () => {
+      vi.mocked(deps.mockExtensionState.getLastActiveRepo).mockReturnValue(SIBLING_REPO);
+      await read();
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      await vi.waitFor(() => expect(panel.webview.html).toContain("var viewState"));
+      const state = JSON.parse(panel.webview.html.match(/var viewState = (.+?);/)![1]);
+      expect(state).not.toHaveProperty("worktreeHistoryRepo");
+      expect(state.lastActiveRepo).toBe(SIBLING_REPO);
+      await select(state.viewId, state.lastActiveRepo, 1);
+      await read(null);
+      await send("fileHistoryViewReady", { viewId: state.viewId });
+      expect(events("beginWorktreeHistory")).toHaveLength(0);
+      expect(deps.mockExtensionState.setLastActiveRepo).toHaveBeenCalledExactlyOnceWith(
+        SIBLING_REPO
+      );
+      expect(data.getRepositoryStateWatchPaths).toHaveBeenCalledExactlyOnceWith(SIBLING_REPO);
+    });
+    // Case: TC-440
     it("waits for the target applied graph before walking exactly once", async () => {
       await read();
       expect(events("beginWorktreeHistory")).toEqual([]);
@@ -1687,7 +1710,7 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
     it("cancels a delayed reveal after the launch context changes", async () => {
       await show(deps);
       const viewId = await ready();
-      for (const action of ["editor", "tab", "window", "interrupt"]) {
+      for (const action of ["editor", "tab", "window", "sidebar", "interrupt"]) {
         const gate = deferNextRegistration();
         const run = read();
         await vi.waitFor(() =>
@@ -1702,7 +1725,10 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
             focused: false,
             active: false
           });
-        else if (action === "tab") {
+        else if (action === "sidebar") {
+          const progress = vi.mocked(vscode.window.createQuickPick).mock.results.at(-1)!.value;
+          vi.mocked(progress.onDidHide).mock.lastCall![0]();
+        } else if (action === "tab") {
           Object.defineProperty(vscode.window.tabGroups.activeTabGroup, "activeTab", {
             configurable: true,
             value: {}

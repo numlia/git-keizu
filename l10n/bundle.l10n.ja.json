@@ -5,6 +5,7 @@
   "Branch Cleanup": "ブランチ整理",
   "Branches:": "ブランチ:",
   "Choose a file in a Git worktree to show its history.": "Git ワークツリー内のファイルを選択して履歴を表示してください。",
+  "Looking up file history…": "ファイルの履歴を検索しています…",
   "Commit history": "コミット履歴",
   "Current": "現在位置",
   "Deleted": "削除",

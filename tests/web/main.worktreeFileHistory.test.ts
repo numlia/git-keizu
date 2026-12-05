@@ -57,12 +57,12 @@ let documentCount = 0,
   attempt = 0,
   viewId = "";
 const layoutHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!.get!;
-async function boot(saved: WebViewState | null = null) {
+async function boot(saved: WebViewState | null = null, autoLoad = false) {
   vi.resetModules();
   vi.mocked(acquireVsCodeApi).mockReturnValue(vscode);
   vi.mocked(vscode.getState).mockReturnValueOnce(saved);
   viewId = `view-${++documentCount}`;
-  mountTestGraphDocument(viewId, repo, other);
+  mountTestGraphDocument(viewId, repo, other, { loadMoreCommitsAutomatically: autoLoad });
   globalThis.webviewMessages = messages;
   vi.stubGlobal(
     "ResizeObserver",
@@ -134,7 +134,7 @@ function begin(
   return key;
 }
 function walk(key: EntryKey, values: ReturnType<typeof entries> | null) {
-  dispatch({ command: "worktreeHistoryEntries", ...key, focusGraph: true, entries: values });
+  dispatch({ command: "worktreeHistoryEntries", ...key, entries: values });
 }
 function probeReply(key: EntryKey, result: ProbeResult) {
   const probe = last("probeWorktreeHistory");
@@ -266,6 +266,7 @@ function fullTemp() {
 
 beforeEach(async () => {
   vi.restoreAllMocks();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.mocked(vscode.postMessage).mockClear();
   vi.mocked(vscode.setState).mockClear();
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (
@@ -662,6 +663,48 @@ describe("file menu entry on the displayed graph", () => {
 });
 
 describe("returning from a temporary file history graph", () => {
+  // Case: TC-851
+  it.each(["success", "error"])(
+    "drops anchored %s arriving after a newer menu gesture",
+    (outcome) => {
+      const current = begin();
+      walk(current, entries("old"));
+      open("base");
+      elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
+      const previous = last("fileHistory");
+      dispatch({ command: "armWorktreeHistory", viewId, invocationId: "newer" });
+      dispatch({ ...previous, entries: outcome === "error" ? null : entries("base") });
+      expect(cursor()).toBe("old");
+      expect(elem("dialogAction")).toBeNull();
+    }
+  );
+  // Case: TC-853
+  it("loads the next page only after an independent scroll near the last match", async () => {
+    await boot(null, true);
+    branches();
+    const rows = Array.from({ length: 30 }, (_, i) => row(`r${i}`));
+    graph(rows);
+    const key = begin();
+    walk(key, entries("r0", "r28"));
+    const reads = posts("loadCommits").length;
+    const scroller = elem("scrollContainer");
+    elem("fileHistoryNext").click();
+    expect(cursor()).toBe("r28");
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    scroller.dispatchEvent(new Event("scroll"));
+    expect(posts("loadCommits")).toHaveLength(reads);
+    scroller.scrollTop += 8;
+    scroller.dispatchEvent(new Event("scroll"));
+    expect(posts("loadCommits")).toHaveLength(reads + 1);
+  });
+  // Case: TC-840
+  it("does not move focus into an unfocused graph on selection", () => {
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    const key = begin();
+    walk(key, entries("base"));
+    expect(cursor()).toBe("base");
+    expect(document.activeElement).not.toBe(mounted("base"));
+  });
   // Case: TC-855
   it("preserves the new document request after the old anchored reply", async () => {
     open("old");

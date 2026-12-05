@@ -4993,6 +4993,7 @@ describe("worktree history keyboard navigation", () => {
       },
       fileRowEvidence: { kind: "verified", snapshot: "rows" }
     });
+    document.getElementById("commitTable")!.focus();
     const key = {
       viewId: viewState.viewId,
       invocationId: "keyboard-file",
@@ -5022,7 +5023,6 @@ describe("worktree history keyboard navigation", () => {
     dispatch({
       command: "worktreeHistoryEntries",
       ...key,
-      focusGraph: true,
       entries: [make("N", FILE_PATH), make("R", "before.ts")]
     });
     expect(document.activeElement).toBe(row("N"));

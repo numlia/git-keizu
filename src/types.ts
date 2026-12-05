@@ -135,7 +135,6 @@ export interface WorktreePathViewState {
 }
 
 export interface GitKeizuViewState {
-  worktreeHistoryRepo?: string;
   viewId: string;
   commitOrdering: CommitOrdering;
   dateFormat: DateFormat;
@@ -466,7 +465,12 @@ export type WorktreeHistoryRequest =
 
 export type WorktreeHistoryEvent =
   | { command: "armWorktreeHistory"; viewId: string; invocationId: string }
-  | ({ command: "beginWorktreeHistory"; file: WorktreeFile; refresh?: true } & EntryKey)
+  | ({
+      command: "beginWorktreeHistory";
+      file: WorktreeFile;
+      refresh?: true;
+      focusGraph?: true;
+    } & EntryKey)
   | ({ command: "worktreeHistoryFocusLost" } & EntryKey)
   | ({ command: "worktreeHistoryProbe"; serial: number; result: ProbeResult } & EntryKey)
   | ({
@@ -484,7 +488,6 @@ export type WorktreeHistoryEvent =
   | ({
       command: "worktreeHistoryEntries";
       entries: FileHistoryEntry[] | null;
-      focusGraph?: true;
     } & EntryKey)
   | ({ command: "revokeWorktreeHistory" } & EntryKey);
 
@@ -526,6 +529,7 @@ export interface ResponseLoadBranchCleanup {
 export interface RequestLoadBranches {
   command: "loadBranches";
   viewId: string;
+  worktreeOwner?: EntryKey;
   selectionGeneration: number;
   requestId: string;
   repo: string;
@@ -568,10 +572,12 @@ export type FileGraphQuery = Pick<
 > & { extraStarts: string[] };
 
 export const MIN_COMMIT_LOAD_COUNT = 1;
+// Git stores --max-count in a signed 32-bit integer. Reserve one row for lookahead.
+export const MAX_COMMIT_LOAD_COUNT = 2_147_483_646;
 
 export function normalizeCommitLoadCount(value: number, defaultValue: number): number {
   const count = Number.isFinite(value) ? value : defaultValue;
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.max(MIN_COMMIT_LOAD_COUNT, Math.floor(count)));
+  return Math.min(MAX_COMMIT_LOAD_COUNT, Math.max(MIN_COMMIT_LOAD_COUNT, Math.floor(count)));
 }
 
 export function projectHistoryDepth(

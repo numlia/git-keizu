@@ -24,6 +24,7 @@ import {
   GitFileChangeType,
   GitKeizuViewState,
   GitRepoSet,
+  MAX_COMMIT_LOAD_COUNT,
   MIN_COMMIT_LOAD_COUNT,
   normalizeCommitLoadCount,
   type ProbeInput,
@@ -99,6 +100,7 @@ function currentWorktreePathViewState(): WorktreePathViewState {
 }
 
 interface WorktreeLaunch {
+  releaseFocus?: () => void;
   id: string;
   controller: AbortController;
   closeCount: number;
@@ -134,6 +136,7 @@ function validFileProbe(
   return (
     Number.isSafeInteger(input.depth) &&
     input.depth >= MIN_COMMIT_LOAD_COUNT &&
+    input.depth <= MAX_COMMIT_LOAD_COUNT &&
     typeof query.showRemoteBranches === "boolean" &&
     Object.prototype.hasOwnProperty.call(COMMIT_ORDER_FLAGS, query.commitOrdering) &&
     Array.isArray(query.branches) &&
@@ -287,6 +290,25 @@ export class GitKeizuView {
     };
     try {
       const native = worktreeResourcePath(getResource(), context);
+      // A sidebar can take focus without changing the active editor, tab, or window.
+      // Hold an observable workbench focus owner until the panel can take over.
+      if (native !== null) {
+        const progress = vscode.window.createQuickPick();
+        progress.placeholder = hostT("Looking up file history…");
+        progress.busy = true;
+        progress.ignoreFocusOut = false;
+        const releaseFocus = () => {
+          launch.releaseFocus = undefined;
+          launch.controller.signal.removeEventListener("abort", releaseFocus);
+          progress.dispose();
+        };
+        launch.releaseFocus = releaseFocus;
+        progress.onDidHide(() => {
+          if (owner() && launch.releaseFocus === releaseFocus) GitKeizuView.revokeLaunch();
+        });
+        launch.controller.signal.addEventListener("abort", releaseFocus, { once: true });
+        progress.show();
+      }
       const result =
         native === null
           ? { kind: "ineligible" as const }
@@ -315,7 +337,7 @@ export class GitKeizuView {
       release();
       const panel = GitKeizuView.currentPanel;
       if (panel) {
-        if (!panel.panel.active) panel.panel.reveal(initialEditor?.viewColumn);
+        if (!panel.panel.visible) panel.panel.reveal(initialEditor?.viewColumn, true);
         if (panel.isPanelVisible && panel.panel.visible) panel.deliverLaunch();
       } else {
         GitKeizuView.createPanel(
@@ -325,7 +347,8 @@ export class GitKeizuView {
           avatarManager,
           repoManager,
           savedDiffs,
-          initialEditor?.viewColumn
+          initialEditor?.viewColumn,
+          true
         );
       }
     } catch {
@@ -377,6 +400,8 @@ export class GitKeizuView {
     this.armLaunch(launch);
     launch.key = key;
     launch.phase = "bound";
+    launch.releaseFocus?.();
+    this.panel.reveal(this.panel.viewColumn);
     const focusListener = vscode.window.onDidChangeWindowState((state) => {
       if (!state.focused && GitKeizuView.launch === launch)
         this.sendMessage({ command: "worktreeHistoryFocusLost", ...key });
@@ -387,6 +412,7 @@ export class GitKeizuView {
     this.sendMessage({
       command: "beginWorktreeHistory",
       ...key,
+      focusGraph: true,
       file: launch.file,
       ...(refresh ? { refresh: true } : {})
     });
@@ -527,8 +553,7 @@ export class GitKeizuView {
     this.sendMessage({
       command: "worktreeHistoryEntries",
       ...key,
-      entries,
-      ...(this.panel.active && vscode.window.state.focused ? { focusGraph: true } : {})
+      entries
     });
   }
 
@@ -667,14 +692,17 @@ export class GitKeizuView {
     avatarManager: AvatarManager,
     repoManager: RepoManager,
     savedDiffs: SavedDiffFileSystem,
-    column: vscode.ViewColumn | undefined
+    column: vscode.ViewColumn | undefined,
+    preserveFocus = false
   ): void {
     // The panel option is fixed at creation, so the same value must drive the re-show behaviour.
     const retainContextWhenHidden = getConfig().retainContextWhenHidden();
     const panel = vscode.window.createWebviewPanel(
       "git-keizu",
       "Git Keizu",
-      column || vscode.ViewColumn.One,
+      preserveFocus
+        ? { viewColumn: column ?? vscode.ViewColumn.One, preserveFocus }
+        : (column ?? vscode.ViewColumn.One),
       {
         enableScripts: true,
         retainContextWhenHidden: retainContextWhenHidden,
@@ -996,7 +1024,8 @@ export class GitKeizuView {
               if (
                 launch?.key?.repo === msg.repo &&
                 launch.key.viewId === this.viewId &&
-                Number.isSafeInteger(msg.maxCommits)
+                Number.isSafeInteger(msg.maxCommits) &&
+                msg.maxCommits <= MAX_COMMIT_LOAD_COUNT
               ) {
                 launch.pagedDepth = Math.max(launch.pagedDepth ?? 0, msg.maxCommits);
               }
@@ -1287,11 +1316,18 @@ export class GitKeizuView {
     )
       return;
     this.selection = msg;
+    const owner = msg.worktreeOwner;
+    const ownsSelection = () =>
+      !owner ||
+      (owner.viewId === msg.viewId &&
+        owner.repo === msg.repo &&
+        ((GitKeizuView.launch?.key && sameEntryKey(owner, GitKeizuView.launch.key)) ||
+          (this.activeWorktree && sameEntryKey(owner, this.activeWorktree.key))));
     const current = () =>
       this.selection === msg &&
       this.viewId === msg.viewId &&
       this.panel.visible &&
-      (!GitKeizuView.launch?.file || GitKeizuView.launch.file.repo === msg.repo);
+      (!GitKeizuView.launch?.key || GitKeizuView.launch.key.repo === msg.repo);
     const data = await this.dataSource.getBranches(msg.repo, msg.showRemoteBranches);
     if (!current()) return;
     const isRepo = !data.error || (await this.dataSource.isGitRepository(msg.repo));
@@ -1305,13 +1341,14 @@ export class GitKeizuView {
       ...(data.error ? { error: true as const } : {}),
       isRepo
     });
+    if (!ownsSelection()) return;
     if (this.currentRepo !== msg.repo) {
       this.currentRepo = msg.repo;
       this.extensionState.setLastActiveRepo(msg.repo);
     }
     if (this.watchedRepo === msg.repo) return;
     const roots = await this.dataSource.getRepositoryStateWatchPaths(msg.repo);
-    if (!current()) return;
+    if (!current() || !ownsSelection()) return;
     this.repoFileWatcher.start(roots);
     this.watchedRepo = msg.repo;
   }
@@ -1497,7 +1534,6 @@ export class GitKeizuView {
     const webviewMessages = await loadWebviewMessages(this.extensionPath);
     await this.extensionState.waitForAvatarStorage();
     const viewState: GitKeizuViewState = {
-      worktreeHistoryRepo: GitKeizuView.launch?.file?.repo,
       viewId,
       commitOrdering: config.commitOrdering(),
       dateFormat: config.dateFormat(),

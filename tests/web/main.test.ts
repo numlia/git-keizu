@@ -2622,7 +2622,7 @@ describe("GitKeizuView frontend integration", () => {
     // Case: TC-219
     it("converts legacy fractional counts and overflowing page sizes to safe integers", () => {
       expect(normalize(15.75, 300)).toBe(15);
-      expect(normalize(Number.MAX_SAFE_INTEGER + 4, 300)).toBe(Number.MAX_SAFE_INTEGER);
+      expect(normalize(Number.MAX_SAFE_INTEGER + 4, 300)).toBe(2_147_483_646);
     });
 
     it("uses the floor when defaultValue is itself less than 1 (TC-220)", () => {

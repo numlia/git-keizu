@@ -1,7 +1,16 @@
 // @see docs/testing/perspectives/src/dataSource-test/07-file-history-02.md
 import { execFileSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
@@ -510,6 +519,55 @@ describe("checked graph candidates", () => {
     if (load.history.kind !== "verified") throw new Error("Expected verified ordinary history");
     return { prefix: load.history, appliedRows: load.fileRowEvidence };
   }
+  // Case: TC-425
+  it("keeps all known commits at the largest supported graph depth", async () => {
+    const hashes = commits(3);
+    const load = await graph(base(), Number.MAX_SAFE_INTEGER);
+    expect(load.commits.map((row) => row.hash)).toEqual(hashes);
+    expect(load.history).toMatchObject({ kind: "verified", requestedCount: 2_147_483_646 });
+    expect(await probe([hashes[2]], base(), fresh(), 2_147_483_646)).toMatchObject({
+      kind: "found",
+      hash: hashes[2]
+    });
+  });
+  // Case: TC-436
+  it("materializes a proven match with a tracked file named HEAD", async () => {
+    await put("HEAD", "tracked file");
+    git(repo, "add", "--", "HEAD");
+    git(repo, "commit", "-qm", "file birth");
+    const match = git(repo, "rev-parse", "--verify", "HEAD");
+    git(repo, "commit", "--allow-empty", "-qm", "other change");
+    const signal = fresh();
+    const result = await probe([match], base(), signal, 1, checked(await graph(base(), 1)));
+    if (result.kind !== "found") throw new Error("Expected the older change");
+    expect(await ds.materializeFileHistory(result.proofId, 2, signal)).toMatchObject({
+      kind: "ready",
+      load: { authors: ["Bob"] }
+    });
+  });
+  // Case: TC-433
+  it("withholds row evidence when a linked checkout has lost its backlink", async () => {
+    const [start] = commits(2);
+    const { wt, tip } = detached(start);
+    const gitdir = git(wt, "rev-parse", "--absolute-git-dir");
+    await rename(join(gitdir, "gitdir"), join(gitdir, "held-backlink"));
+    expect(git(wt, "rev-parse", "--verify", "HEAD")).toBe(tip);
+    expect((await graph()).fileRowEvidence.kind).toBe("unavailable");
+    expect(await probe([tip])).toEqual({ kind: "error" });
+  });
+  // Case: TC-433
+  it("rejects an older stash record skipped by both Git reflog projections", async () => {
+    commits(2);
+    const older = await stash();
+    await put("w", "second");
+    git(repo, "stash", "push", "--include-untracked");
+    expect(await probe([older])).toEqual({ kind: "end" });
+    const location = pathOf(".git/logs/refs/stash");
+    const raw = await readFile(location, "utf8");
+    await writeFile(location, `x${raw.slice(1)}`);
+    expect((await graph()).fileRowEvidence.kind).toBe("unavailable");
+    expect(await probe([older])).toEqual({ kind: "error" });
+  });
   // Case: TC-425
   it("stops at the matching row before parsing an unrelated older record", async () => {
     commit(repo, "subject containing XX7Nal-YARtTpjCikii9nJxER19D6diSyk-AWkPb");

@@ -239,6 +239,11 @@ vi.mock("vscode", () => ({
   },
   window: {
     activeTextEditor: undefined,
+    createQuickPick: vi.fn(() => ({
+      show: vi.fn(),
+      dispose: vi.fn(),
+      onDidHide: vi.fn(() => ({ dispose: vi.fn() }))
+    })),
     showInformationMessage: vi.fn(),
     onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
     onDidChangeWindowState: vi.fn(() => ({ dispose: vi.fn() })),

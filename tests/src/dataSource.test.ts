@@ -3129,7 +3129,7 @@ describe("getAuthors", () => {
     // Then: author names are requested in the encoding used by the extension.
     expect(spawnMock).toHaveBeenCalledWith(
       "git",
-      ["shortlog", "--encoding=UTF-8", "-s", "HEAD"],
+      ["shortlog", "--encoding=UTF-8", "-s", "HEAD", "--"],
       SPAWN_OPTS
     );
   });
