@@ -8,11 +8,12 @@ import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("vscode", () => ({ Uri: { file: (fsPath: string) => ({ fsPath }) } }));
+const showUncommittedChanges = vi.fn(() => false);
 vi.mock("../../src/config", () => ({
   getConfig: () => ({
     gitPath: () => ["git"],
     dateType: () => "Author Date",
-    showUncommittedChanges: () => false
+    showUncommittedChanges
   })
 }));
 import { DataSource } from "../../src/dataSource";
@@ -48,6 +49,7 @@ const failed = {
 };
 let root: string, repo: string, ds: DataSource;
 beforeEach(async () => {
+  showUncommittedChanges.mockReturnValue(false);
   root = await realpath(await mkdtemp(join(tmpdir(), "keizu-worktree-history-")));
   repo = join(root, "repo");
   await init(repo);
@@ -502,6 +504,65 @@ describe("checked graph candidates", () => {
     if (load.history.kind !== "verified") throw new Error("Expected verified ordinary history");
     return { prefix: load.history, appliedRows: load.fileRowEvidence };
   }
+  // Case: TC-425
+  it("stops at the matching row before parsing an unrelated older record", async () => {
+    commit(repo, "subject containing XX7Nal-YARtTpjCikii9nJxER19D6diSyk-AWkPb");
+    commit(repo);
+    commit(repo);
+    await put("target");
+    const match = commit(repo);
+    commit(repo);
+    const load = await graph(base(), 1);
+    expect((await graph(base(), 3)).history.kind).toBe("verified");
+    expect(await probe([match], base(), fresh(), 1, checked(load))).toMatchObject({
+      kind: "found",
+      hash: match,
+      position: 2
+    });
+  });
+  // Case: TC-440
+  it.skipIf(process.platform === "win32").each(["native", "legacy"])(
+    "probes from both checkouts when a linked path contains a newline (%s)",
+    async (format) => {
+      await put("target");
+      const match = commit(repo);
+      commit(repo);
+      const linked = join(root, "linked\n\ncheckout");
+      git(repo, "worktree", "add", "-qb", "linked", linked);
+      if (format === "legacy") {
+        intercept((args) =>
+          args[0] === "worktree" && args.includes("-z")
+            ? { kind: "exit", code: 129, stdout: "", stderr: "error: unknown switch `z'\n" }
+            : undefined
+        );
+      }
+      for (const cwd of [repo, linked]) {
+        const query = { ...base(), repo: cwd };
+        const load = await graph(query, 1);
+        expect(load.worktrees.branches.linked.path).toBe(linked);
+        expect(await probe([match], query, fresh(), 1, checked(load))).toMatchObject({
+          kind: "found",
+          hash: match,
+          position: 2
+        });
+      }
+    }
+  );
+  // Case: TC-436
+  it("rejects a staged graph when its working-tree status read fails", async () => {
+    showUncommittedChanges.mockReturnValue(true);
+    await put("target");
+    const match = commit(repo);
+    commit(repo);
+    await put("target", "dirty");
+    const signal = fresh();
+    const baseLoad = await graph(base(), 1);
+    expect(baseLoad.commits[0].hash).toBe("*");
+    const hit = await probe([match], base(), signal, 1, checked(baseLoad));
+    if (hit.kind !== "found") throw new Error(`Expected a match, got ${hit.kind}`);
+    intercept((args) => (args.includes("status") && args.includes("-s") ? failed : undefined));
+    expect(await ds.materializeFileHistory(hit.proofId, 3, signal)).toEqual({ kind: "error" });
+  });
   // Case: TC-440
   it("captures and probes a linked branch with Unicode whitespace", async () => {
     const name = "release\u30002026\u00a0";

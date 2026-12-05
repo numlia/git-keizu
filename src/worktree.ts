@@ -20,21 +20,35 @@ export function parseWorktreeList(stdout: string): WorktreeCollection {
   return parseCheckedWorktreeList(stdout).worktrees;
 }
 
-export function parseCheckedWorktreeList(stdout: string): {
+export function parseCheckedWorktreeList(
+  stdout: string,
+  separator: "\n" | "\0" = "\n"
+): {
   worktrees: WorktreeCollection;
   complete: boolean;
 } {
   const branches: WorktreeMap = {};
   const detached: DetachedWorktreeInfo[] = [];
   const paths = new Set<string>();
-  let complete = stdout.endsWith("\n\n");
-  const entries = stdout.split("\n\n");
+  const recordSeparator = separator.repeat(2);
+  let complete = stdout.endsWith(recordSeparator);
+  const entries = stdout.split(separator === "\n" ? /\n\n(?=worktree |$)/ : recordSeparator);
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (entry === "") continue;
 
-    const lines = entry.split("\n");
+    const lines = entry.split(separator);
+    if (separator === "\n" && lines[0].startsWith(WORKTREE_FIELD_PREFIX)) {
+      // Older Git writes the pathname verbatim before its HEAD or bare attribute.
+      const firstAttribute = lines.findIndex(
+        (line, index) =>
+          index > 0 &&
+          /^(?:HEAD |worktree |branch |bare$|detached$|(?:locked|prunable)(?: |$))/.test(line)
+      );
+      if (firstAttribute > 1)
+        lines.splice(0, firstAttribute, lines.slice(0, firstAttribute).join("\n"));
+    }
     let path = "";
     let head = "";
     let branch: string | null = null;

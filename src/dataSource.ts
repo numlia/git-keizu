@@ -503,12 +503,14 @@ export class DataSource {
       commits.splice(findPinnedInsertIndex(commits, pinnedCommit), 0, pinnedCommit);
     }
 
+    let statusAvailable = true;
     if (refData.head !== null) {
       for (let i = 0; i < commits.length; i++) {
         if (refData.head === commits[i].hash) {
           const unsavedChanges = getConfig().showUncommittedChanges()
             ? await this.getGitUnsavedChanges(repo, signal)
             : null;
+          statusAvailable = unsavedChanges !== undefined;
           if (unsavedChanges) {
             commits.unshift({
               hash: UNCOMMITTED_CHANGES_HASH,
@@ -640,6 +642,7 @@ export class DataSource {
     }
     return {
       stashes,
+      statusAvailable,
       authorsAvailable: authorList !== null,
       load: {
         commits: commitNodes,
@@ -1291,9 +1294,20 @@ export class DataSource {
   }
 
   private async readWorktrees(repo: string, signal?: AbortSignal) {
-    const result = await this.spawnGitProcess(["worktree", "list", "--porcelain"], repo, signal);
+    const args = ["worktree", "list", "--porcelain"];
+    let result = await this.spawnGitProcess([...args, "-z"], repo, signal);
+    let separator: "\0" | "\n" = "\0";
+    // Git 2.32–2.35 only supports the line-delimited form.
+    if (
+      result.kind === "exit" &&
+      result.code === 129 &&
+      result.stderr.startsWith("error: unknown switch `z'")
+    ) {
+      result = await this.spawnGitProcess(args, repo, signal);
+      separator = "\n";
+    }
     if (result.kind !== "exit" || result.code !== 0) return parseCheckedWorktreeList("");
-    const listing = parseCheckedWorktreeList(result.stdout);
+    const listing = parseCheckedWorktreeList(result.stdout, separator);
     return { ...listing, complete: listing.complete && result.stderr === "" };
   }
 
@@ -1843,6 +1857,7 @@ export class DataSource {
       query.extraStarts
     );
     const stashIds = new Set(stashes.map((stash) => stash.hash));
+    const matches = (hash: string) => hashes.has(hash) && !stashIds.has(hash);
     const reader = new GitHistorySearch(
       skip,
       undefined,
@@ -1857,7 +1872,8 @@ export class DataSource {
       (line) => {
         const record = parseGitLogRecord(line);
         return record?.valid ? record.commit : undefined;
-      }
+      },
+      matches
     );
     const abort = () => {
       void reader.close();
@@ -1870,15 +1886,8 @@ export class DataSource {
         if (signal.aborted) return { kind: "cancelled" };
         if (batch.kind !== "ok")
           return { kind: batch.kind === "historyChanged" ? "changed" : "error" };
-        const index = batch.commits.findIndex(
-          (row) => !stashIds.has(row.hash) && isWorktreeHistoryMatch(row, hashes)
-        );
-        if (index !== -1)
-          return {
-            kind: "found",
-            hash: batch.commits[index].hash,
-            position: batch.firstPosition + index
-          };
+        const match = batch.commits[0];
+        if (match) return { kind: "found", hash: match.hash, position: batch.firstPosition };
         if (!batch.hasMore) return { kind: "end" };
       }
     } finally {
@@ -1900,7 +1909,7 @@ export class DataSource {
     try {
       const invalid = await this.verifyFileCandidates([...attempt.exhausted, proof], signal);
       if (invalid) return { kind: invalid };
-      const { load, authorsAvailable } = await this.readGraphWindow(
+      const { load, authorsAvailable, statusAvailable } = await this.readGraphWindow(
         proof.query,
         depth,
         undefined,
@@ -1910,6 +1919,7 @@ export class DataSource {
         return { kind: "cancelled" };
       if (
         !authorsAvailable ||
+        !statusAvailable ||
         load.history.kind === "unavailable" ||
         load.fileRowEvidence.kind === "unavailable"
       )
