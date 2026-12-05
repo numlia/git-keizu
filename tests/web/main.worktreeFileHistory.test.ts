@@ -287,73 +287,104 @@ beforeEach(async () => {
 });
 describe("file menu entry on the displayed graph", () => {
   // Case: TC-862
-  it.each(["loaded", "staged"])("hands an open Find to %s file history after selection", (mode) => {
-    elem("searchBtn").click();
-    typeInFind("readme");
-    const key = begin({ refresh: true });
-    branches();
-    graph();
-    expect(document.activeElement).toBe(elem("findInput"));
-    if (mode === "loaded") walk(key, entries("base", "old"));
-    else {
-      walk(key, entries("pin", "winner"));
-      found(key, 925);
-      expect(document.querySelector(".findWidget.active")).not.toBeNull();
-      stage(key);
-    }
-    expect(finish(key)).toEqual(["selected"]);
-    expect(document.querySelector(".findWidget.active")).toBeNull();
-    expect(state().findWidgetState?.visible).toBe(false);
-    expect(document.activeElement).toBe(mounted(mode === "loaded" ? "base" : "pin"));
-
-    const press = (key: string) => {
-      for (const type of ["keydown", "keyup"])
-        document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
-    };
-    press("ArrowDown");
-    const next = mode === "loaded" ? "old" : "winner";
-    expect(cursor()).toBe(next);
-    expect(last("commitDetails").commitHash).toBe(next);
-    press("Escape");
-    expect(elem("commitDetails")).toBeNull();
-    expect(cursor()).toBe(next);
-    press("Escape");
-    expect(cursor()).toBeUndefined();
-  });
-
-  // Case: TC-863
-  it.each(["lookup error", "dismissal", "focus Find", "edit Find", "another input"])(
-    "preserves the newer action or the existing Find on %s",
-    (action) => {
+  it.each(["loaded", "staged", "filters and depth"])(
+    "hands an open Find to %s file history after selection",
+    (mode) => {
+      if (mode === "filters and depth") filtered();
       elem("searchBtn").click();
-      const input = elem("findInput") as HTMLInputElement;
       typeInFind("readme");
-      if (action === "focus Find" || action === "dismissal") mounted("base")!.focus();
-      const key = begin();
-      if (action === "another input") {
-        const otherInput = document.createElement("input");
-        document.body.append(otherInput);
-        otherInput.focus();
-        walk(key, entries("old"));
-        expect(finish(key)).toEqual(["selected"]);
-        expect(document.activeElement).toBe(otherInput);
-        expect(document.querySelector(".findWidget.active")).toBeNull();
-        return;
+      const key = begin({ refresh: true });
+      branches();
+      graph();
+      expect(document.activeElement).toBe(elem("findInput"));
+      if (mode === "loaded") walk(key, entries("base", "old"));
+      else {
+        walk(key, entries("pin", "winner"));
+        if (mode === "filters and depth") {
+          probeReply(key, { kind: "end" });
+          found(key, 20001);
+          expect(elem("dialog").textContent).toContain("filters");
+          elem("dialogAction").click();
+          expect(elem("dialog").textContent).toContain("20,101");
+          elem("dialogAction").click();
+          expect(document.activeElement).toBe(elem("findInput"));
+        } else found(key, 925);
+        expect(document.querySelector(".findWidget.active")).not.toBeNull();
+        stage(key);
       }
-      if (action === "focus Find") input.focus();
-      if (action === "edit Find") typeInFind("unrelated");
-      if (action === "dismissal") {
-        walk(key, entries("winner"));
-        found(key, 20001);
-        elem("dialogDismiss").click();
-      } else walk(key, action === "lookup error" ? null : entries("old"));
-      expect(finish(key)).not.toContain("selected");
+      expect(finish(key)).toEqual(["selected"]);
+      expect(document.querySelector(".findWidget.active")).toBeNull();
+      expect(state().findWidgetState?.visible).toBe(false);
+      expect(document.activeElement).toBe(mounted(mode === "loaded" ? "base" : "pin"));
+
+      const press = (key: string) => {
+        for (const type of ["keydown", "keyup"])
+          document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+      };
+      press("ArrowDown");
+      const next = mode === "loaded" ? "old" : "winner";
+      expect(cursor()).toBe(next);
+      expect(last("commitDetails").commitHash).toBe(next);
+      press("Escape");
+      expect(elem("commitDetails")).toBeNull();
+      expect(cursor()).toBe(next);
+      press("Escape");
       expect(cursor()).toBeUndefined();
-      expect(document.querySelector(".findWidget.active")).not.toBeNull();
-      expect(input.value).toBe(action === "edit Find" ? "unrelated" : "readme");
-      if (action !== "dismissal") expect(document.activeElement).toBe(input);
     }
   );
+
+  // Case: TC-863
+  it.each([
+    "lookup error",
+    "dismiss depth",
+    "dismiss filters",
+    "focus Find",
+    "edit Find",
+    "edit after consent",
+    "another input"
+  ])("preserves the newer action or the existing Find on %s", (action) => {
+    if (action === "dismiss filters") filtered();
+    elem("searchBtn").click();
+    const input = elem("findInput") as HTMLInputElement;
+    typeInFind("readme");
+    if (action === "focus Find") mounted("base")!.focus();
+    const key = begin();
+    if (action === "another input") {
+      const otherInput = document.createElement("input");
+      document.body.append(otherInput);
+      otherInput.focus();
+      walk(key, entries("old"));
+      expect(finish(key)).toEqual(["selected"]);
+      expect(document.activeElement).toBe(otherInput);
+      expect(document.querySelector(".findWidget.active")).toBeNull();
+      return;
+    }
+    if (action === "focus Find") input.focus();
+    if (action === "edit Find" || action === "edit after consent") {
+      walk(key, entries("winner"));
+      if (action === "edit after consent") {
+        found(key, 20001);
+        elem("dialogAction").click();
+      }
+      typeInFind("unrelated");
+      if (action === "edit Find") found(key, 20001);
+      else stage(key);
+      expect(elem("dialogAction")).toBeNull();
+    } else if (action === "dismiss depth" || action === "dismiss filters") {
+      walk(key, entries("winner"));
+      if (action === "dismiss filters") probeReply(key, { kind: "end" });
+      found(key, 20001);
+      expect(elem("dialog").textContent).toContain(
+        action === "dismiss depth" ? "20,101" : "filters"
+      );
+      elem("dialogDismiss").click();
+    } else walk(key, action === "lookup error" ? null : entries("old"));
+    expect(finish(key)).not.toContain("selected");
+    expect(cursor()).toBeUndefined();
+    expect(document.querySelector(".findWidget.active")).not.toBeNull();
+    expect(input.value).toBe(action.startsWith("edit") ? "unrelated" : "readme");
+    expect(document.activeElement).toBe(input);
+  });
 
   // Case: TC-839
   it("selects and focuses the first offscreen file match through the menu", () => {

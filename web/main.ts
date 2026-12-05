@@ -531,6 +531,8 @@ class GitKeizuView {
   };
   private readonly worktreeFocusListener = (event: Event) => {
     if (event.target instanceof Element && event.target.closest(FIND_WIDGET_ACTIVE_SELECTOR)) {
+      // Accepting the dialog returns focus to its source before the confirmation callback runs.
+      if (event.type === "focusin" && this.showingWorktreeConfirmation && !isDialogActive()) return;
       if (this.armedWorktree || this.pendingWorktree) this.interruptWorktreeHistory();
       return;
     }
@@ -1535,11 +1537,7 @@ class GitKeizuView {
       const winner = this.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
       if (winner) {
         if (
-          !this.installWorktreeDestination(
-            winner.hash,
-            false,
-            this.canFocusWorktreeDestination(true)
-          )
+          !this.installWorktreeDestination(winner.hash, false, this.worktreeFocusSource() !== null)
         )
           this.stopWorktreeReveal("error");
         return;
@@ -1591,7 +1589,8 @@ class GitKeizuView {
         });
         return;
       case "confirm": {
-        if (!this.canFocusWorktreeDestination()) {
+        const source = this.worktreeFocusSource();
+        if (!source) {
           this.stopWorktreeReveal("cancelled");
           return;
         }
@@ -1608,7 +1607,7 @@ class GitKeizuView {
             reveal.accept();
             this.selectLoadedWorktreeHistory();
           },
-          this.getRowTargetElem() ?? this.tableElem,
+          source,
           () => {
             if (this.pendingWorktree?.reveal === reveal) this.stopWorktreeReveal("cancelled");
           }
@@ -1667,13 +1666,17 @@ class GitKeizuView {
       );
   }
 
-  private canFocusWorktreeDestination(replacingFind = false): boolean {
+  private worktreeFocusSource(): HTMLElement | null {
     const pending = this.pendingWorktree;
-    return (
-      this.inWorktreeHistoryFocusScope(replacingFind) &&
-      !pending?.lostFocus &&
-      (document.hasFocus() || pending?.focusGraph === true)
-    );
+    if (!pending || pending.lostFocus || (!document.hasFocus() && !pending.focusGraph)) return null;
+    if (this.inWorktreeHistoryFocusScope()) return this.getRowTargetElem() ?? this.tableElem;
+    const active = document.activeElement;
+    return active instanceof HTMLElement &&
+      active.closest(FIND_WIDGET_ACTIVE_SELECTOR) &&
+      !isDialogActive() &&
+      !isContextMenuActive()
+      ? active
+      : null;
   }
 
   private installWorktreeDestination(
@@ -1717,7 +1720,7 @@ class GitKeizuView {
     const winner = load.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
     if (!winner) return false;
     const previous = this.captureWorktreeView();
-    const focusList = this.canFocusWorktreeDestination(true);
+    const focusList = this.worktreeFocusSource() !== null;
     this.closeCommitDetails(false);
     this.setWorktreeControls(query, depth, branches);
     this.applyHistory(query, depth, load.history ?? { kind: "unavailable" }, load.fileRowEvidence);
@@ -1744,14 +1747,12 @@ class GitKeizuView {
     return false;
   }
 
-  private inWorktreeHistoryFocusScope(replacingFind = false): boolean {
+  private inWorktreeHistoryFocusScope(): boolean {
     const active = document.activeElement;
     return (
       !isDialogActive() &&
       !isContextMenuActive() &&
-      (this.isListScopeTarget(active) ||
-        this.resolveFocusedRow(active) !== null ||
-        (replacingFind && !!active?.closest(FIND_WIDGET_ACTIVE_SELECTOR)))
+      (this.isListScopeTarget(active) || this.resolveFocusedRow(active) !== null)
     );
   }
 
