@@ -1165,11 +1165,23 @@ class GitKeizuView {
     if (restore?.retryPosition === "edited") Object.assign(restore, this.captureWorktreeView());
     if (restore) restore.retryPosition = undefined;
     const rowEvidence = response.fileRowEvidence?.kind;
+    const position = restore?.state;
+    const details = position ? position.expandedCommit : this.expandedCommit;
+    const target = position ? position.rowTarget : this.rowTarget;
+    const unverifiedRows = rowEvidence === "unavailable" || rowEvidence === "changed";
+    const missingEndpoint =
+      unverifiedRows &&
+      response.supplementalRowsComplete !== true &&
+      [details?.hash, details?.compareWithHash, target?.hash].some(
+        (hash) => hash && !response.commits.some((row) => row.hash === hash)
+      );
     const incomplete =
       response.logIncomplete ||
       response.workingTreeStatusUnavailable ||
-      ((restore || this.worktreeSession.activeKey) &&
-        (rowEvidence === "unavailable" || rowEvidence === "changed"));
+      (unverifiedRows &&
+        response.supplementalRowsComplete !== true &&
+        !!this.worktreeSession.activeKey) ||
+      (missingEndpoint && (restore || this.hasCurrentGraph()));
     if (incomplete && (restore || this.pendingWorktree)) {
       if (restore) this.clearGraphRequests();
       if (restore || !this.hasCurrentGraph()) {
@@ -1198,6 +1210,11 @@ class GitKeizuView {
           ),
           true
         );
+        if (missingEndpoint && !response.logIncomplete && !response.workingTreeStatusUnavailable) {
+          const next = this.afterWorktreeRestore;
+          this.afterWorktreeRestore = undefined;
+          next?.();
+        }
       } else this.triggerLoadCommitsCallback(false);
       return;
     }
@@ -1352,6 +1369,7 @@ class GitKeizuView {
               a.message === b.message &&
               a.author === b.author &&
               a.email === b.email &&
+              a.fileHistoryIneligible === b.fileHistoryIneligible &&
               a.stash?.selector === b.stash?.selector)) &&
           arraysEqual(a.refs, b.refs, (a, b) => a.name === b.name && a.type === b.type) &&
           arraysEqual(a.parentHashes, b.parentHashes, (a, b) => a === b)
@@ -1551,6 +1569,7 @@ class GitKeizuView {
       this.pendingWorktree = undefined;
       this.closeWorktreeConfirmation();
       this.announceStatus("");
+      this.scheduleInactiveWorktreeExit();
       return;
     }
     if (message.command === "worktreeHistoryFocusLost") {
@@ -1861,6 +1880,7 @@ class GitKeizuView {
     this.pendingWorktree = undefined;
     this.closeWorktreeConfirmation();
     if (outcome === "selected") this.announceStatus("");
+    else this.scheduleInactiveWorktreeExit();
     this.dismissedWorktree = key.invocationId;
     sendMessage({
       command: "finishWorktreeHistory",
@@ -1903,6 +1923,7 @@ class GitKeizuView {
     this.closeWorktreeConfirmation();
     this.announceStatus("");
     this.dismissedWorktree = invocationId;
+    this.scheduleInactiveWorktreeExit();
     sendMessage({
       command: "worktreeHistoryViewAction",
       viewId: viewState.viewId,
@@ -1998,6 +2019,9 @@ class GitKeizuView {
         before?.kind === "verified" &&
         current?.kind === "verified" &&
         before.snapshot === current.snapshot &&
+        base.history?.fileRowEvidence?.kind === "verified" &&
+        this.appliedHistory?.fileRowEvidence?.kind === "verified" &&
+        base.history.fileRowEvidence.snapshot === this.appliedHistory.fileRowEvidence.snapshot &&
         details.hash !== UNCOMMITTED_CHANGES_HASH &&
         details.compareWithHash !== UNCOMMITTED_CHANGES_HASH &&
         sameRowKind(details.hash) &&
@@ -2064,8 +2088,8 @@ class GitKeizuView {
     this.isLoadingMoreCommits = false;
   }
 
-  private exitFileHistory(after?: () => void, reloadBase = true): void {
-    this.interruptWorktreeHistory();
+  private exitFileHistory(after?: () => void, reloadBase = true, interrupt = true): void {
+    if (interrupt) this.interruptWorktreeHistory();
     const restoring = this.worktreeSession.restoration;
     if (restoring && reloadBase) {
       this.afterWorktreeRestore = after;
@@ -2120,8 +2144,9 @@ class GitKeizuView {
           if (this.worktreeSession.restoration !== base) return;
           if (isRepo) this.requestLoadCommits(true, finish);
           else {
+            if (base.retryPosition === "edited") Object.assign(base, this.captureWorktreeView());
+            base.retryPosition = "original";
             this.loadCommits([], null, false, true, [], undefined, false, true);
-            finish();
             this.announceStatus(t("fileHistory.restoreFailed"), true);
             sendMessage({ command: "loadRepos", check: true });
           }
@@ -2537,14 +2562,23 @@ class GitKeizuView {
     this.findWidget.refresh();
     if (!local) {
       this.fileHistory.onCommitsRendered();
-      const key = this.worktreeSession.activeKey;
-      if (key && !this.fileHistory.isActive())
-        queueMicrotask(() => {
-          if (this.worktreeSession.activeKey === key && !this.fileHistory.isActive())
-            this.exitFileHistory();
-        });
+      this.scheduleInactiveWorktreeExit();
     }
   }
+
+  private scheduleInactiveWorktreeExit(): void {
+    const key = this.worktreeSession.activeKey;
+    if (!key || this.fileHistory.isActive() || this.pendingWorktree) return;
+    queueMicrotask(() => {
+      if (
+        this.worktreeSession.activeKey === key &&
+        !this.fileHistory.isActive() &&
+        !this.pendingWorktree
+      )
+        this.exitFileHistory(undefined, true, false);
+    });
+  }
+
   private renderGraph() {
     let colHeadersElem = document.getElementById("tableColHeaders");
     if (colHeadersElem === null) return;
@@ -3867,6 +3901,7 @@ class GitKeizuView {
       return;
     }
     if (this.expandedCommit !== null) {
+      this.ownRetryPosition();
       this.interruptWorktreeHistory();
       this.hideCommitDetails();
       return;
@@ -4152,6 +4187,7 @@ class GitKeizuView {
     if (closeElem === null) return;
     markFocusTarget(closeElem, { kind: "control", id: COMMIT_DETAILS_CLOSE_ID });
     closeElem.addEventListener("click", () => {
+      this.ownRetryPosition();
       this.interruptWorktreeHistory();
       this.hideCommitDetails();
     });

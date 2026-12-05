@@ -295,6 +295,123 @@ beforeEach(async () => {
 });
 describe("file menu entry on the displayed graph", () => {
   // Case: TC-851
+  it("preserves detached details during the first retained-panel entry when the worktree list fails", () => {
+    const rows = [row("detached"), ...baseRows];
+    const metadata = {
+      head: "readme",
+      history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+    };
+    refresh(rows, metadata);
+    open("detached");
+    const key = begin({ refresh: true });
+    branches();
+    graph(baseRows, {
+      ...metadata,
+      fileRowEvidence: { kind: "unavailable" },
+      supplementalRowsComplete: false
+    });
+    walk(key, entries("unloaded"));
+    expect(finish(key)).toEqual(["cancelled"]);
+    expect(mounted("detached")).not.toBeNull();
+    refresh(rows, metadata);
+    expect(elem("commitDetails").textContent).toContain("details of detached");
+    expect(state().expandedCommit?.hash).toBe("detached");
+  });
+
+  // Case: TC-858
+  it.each(["button", "Escape"])(
+    "preserves an explicit close via %s after repeated status failures",
+    (method) => {
+      open("base");
+      stage(transfer());
+      exit();
+      branches();
+      graph(baseRows, { workingTreeStatusUnavailable: true });
+      open("old");
+      refresh(baseRows, { workingTreeStatusUnavailable: true });
+      if (method === "button") elem("commitDetailsClose").click();
+      else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(state().expandedCommit).toBeNull();
+      refresh();
+      expect(state().expandedCommit).toBeNull();
+      expect(elem("commitDetails")).toBeNull();
+    }
+  );
+
+  // Case: TC-858
+  it("retains both comparison endpoints while repository existence is unknown", () => {
+    compare();
+    stage(transfer());
+    exit();
+    dispatch({ ...last("loadBranches"), branches: [], head: null, error: true, isRepo: false });
+    expect(last("loadRepos")).toMatchObject({ check: true });
+    expect(state().expandedCommit).toMatchObject({ hash: "base", compareWithHash: "old" });
+    dispatch({ command: "loadRepos", repos: state().gitRepos, lastActiveRepo: repo });
+    refresh();
+    expect(state().expandedCommit).toMatchObject({ hash: "base", compareWithHash: "old" });
+    expect(elem("commitDetails")).not.toBeNull();
+  });
+
+  // Case: TC-853
+  it.each(["select", "fail", "revoke"])(
+    "lets a newer walk %s when the older file loses its cursor",
+    async (outcome) => {
+      const a = begin();
+      walk(a, entries("base"));
+      const b = begin({ filePath: "b.txt", refresh: true });
+      branches();
+      graph([row("new"), row("old")]);
+      expect(last("worktreeHistoryApplied")).toMatchObject(b);
+      await Promise.resolve();
+      expect(posts("worktreeHistoryViewAction")).not.toContainEqual(
+        expect.objectContaining({ action: "interrupt", invocationId: b.invocationId })
+      );
+      if (outcome === "revoke") dispatch({ command: "revokeWorktreeHistory", ...b });
+      else walk(b, outcome === "select" ? entries("old") : null);
+      await Promise.resolve();
+      if (outcome === "select") {
+        expect(finish(b)).toEqual(["selected"]);
+        expect(cursor()).toBe("old");
+      } else {
+        expect(posts("worktreeHistoryViewAction")).toContainEqual(
+          expect.objectContaining({ action: "leave", invocationId: a.invocationId })
+        );
+        restore();
+        expect(mountedHashes()).toEqual(ids(baseRows));
+      }
+    }
+  );
+
+  // Case: TC-857
+  it("opens Find after Exit when the base graph is readable but snapshots remain unavailable", () => {
+    const metadata = {
+      history: { kind: "unavailable" },
+      fileRowEvidence: { kind: "unavailable" },
+      supplementalRowsComplete: true
+    };
+    refresh(baseRows, metadata);
+    const a = begin();
+    walk(a, entries("base"));
+    expect(finish(a)).toEqual(["selected"]);
+    elem("searchBtn").click();
+    branches();
+    graph(baseRows, metadata);
+    expect(document.activeElement).toBe(elem("findInput"));
+    expect(mounted("base")).not.toBeNull();
+  });
+
+  // Case: TC-851
+  it("skips an undecorated stash alias and selects the first positively eligible row", () => {
+    refresh([row("stash-alias", { fileHistoryIneligible: true }), ...baseRows], {
+      fileRowEvidence: { kind: "unavailable" }
+    });
+    const key = begin();
+    walk(key, entries("stash-alias", "base"));
+    expect(finish(key)).toEqual(["selected"]);
+    expect(cursor()).toBe("base");
+  });
+
+  // Case: TC-851
   it("keeps newer details after the interrupted entry receives an incomplete log", () => {
     open("base");
     const key = begin({ refresh: true });
