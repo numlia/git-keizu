@@ -15,11 +15,11 @@
 **Signature**: `registerRepoFromUri(uri: vscode.Uri): Promise<void>`
 **Target path**: `src/repoManager.ts:184-193`
 
-| Case ID | Input / Precondition                                       | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                           | Notes                           |
-| ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------- |
-| TC-001  | The URI points to an already registered repository         | Normal - existing                                                          | addRepo is not called; the existing state is kept         | Prevents duplicate registration |
-| TC-002  | The URI points to an unregistered valid Git repository     | Normal - new repo                                                          | addRepo is called and the view is notified via sendRepos  | New registration flow           |
-| TC-003  | The URI points to a directory that is not a Git repository | Validation - non-git                                                       | isGitRepository returns false and registration is skipped | Up-front validation             |
+| Case ID | Input / Precondition                                       | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                  | Notes                           |
+| ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| TC-001  | The URI points to an already registered repository         | Normal - existing                                                          | addRepo is not called; the existing state is kept                                                                | Prevents duplicate registration |
+| TC-002  | The URI points to an unregistered valid Git repository     | Normal - new repo                                                          | Registration notifies the view once. Cancellation reaches the Git check and skips registration and notification. | New registration flow           |
+| TC-003  | The URI points to a directory that is not a Git repository | Validation - non-git                                                       | isGitRepository returns false and registration is skipped                                                        | Up-front validation             |
 
 ## S2: constructor (workspace folder change handler)
 
