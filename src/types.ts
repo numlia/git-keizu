@@ -422,6 +422,10 @@ export interface WorktreeFile {
   branchRef: string | null;
 }
 
+export function isWorktreeHistoryMatch(row: GitCommitNode, hashes: ReadonlySet<string>): boolean {
+  return row.hash !== UNCOMMITTED_CHANGES_HASH && row.stash === null && hashes.has(row.hash);
+}
+
 export type FileResolution =
   | { kind: "ok"; file: WorktreeFile }
   | { kind: "absent"; filePath: string }
@@ -457,7 +461,11 @@ export type WorktreeHistoryRequest =
 export type WorktreeHistoryEvent =
   | { command: "armWorktreeHistory"; viewId: string; invocationId: string }
   | ({ command: "beginWorktreeHistory"; file: WorktreeFile; refresh?: true } & EntryKey)
-  | ({ command: "worktreeHistoryEntries"; entries: FileHistoryEntry[] | null } & EntryKey)
+  | ({
+      command: "worktreeHistoryEntries";
+      entries: FileHistoryEntry[] | null;
+      focusGraph?: true;
+    } & EntryKey)
   | ({ command: "revokeWorktreeHistory" } & EntryKey);
 
 export interface FileHistoryEntry {

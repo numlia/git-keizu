@@ -372,7 +372,12 @@ export class GitKeizuView {
     if (GitKeizuView.launch !== launch || this.viewId !== key.viewId) return;
     launch.entries = entries;
     launch.phase = "entries";
-    this.sendMessage({ command: "worktreeHistoryEntries", ...key, entries });
+    this.sendMessage({
+      command: "worktreeHistoryEntries",
+      ...key,
+      entries,
+      ...(this.panel.active && vscode.window.state.focused ? { focusGraph: true } : {})
+    });
   }
 
   public static createOrShow(

@@ -117,6 +117,8 @@
   "fileHistory.exit": "解除",
   "fileHistory.notInFirstParentDiff": "このファイルの変更は第 1 親との差分にはありません",
   "fileHistory.noResults": "このファイルの履歴が見つかりません",
+  "fileHistory.empty": "「{0}」の履歴にコミットが見つかりませんでした。",
+  "fileHistory.lookupFailed": "「{0}」の履歴を読み込めませんでした。",
   "pathHighlight.menu": "経路を強調",
   "Direct parents and children": "直接の親・子",
   "Ancestors and descendants": "全祖先と全子孫",

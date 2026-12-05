@@ -1,4 +1,4 @@
-import { sameEntryKey } from "../src/types";
+import { isWorktreeHistoryMatch, sameEntryKey } from "../src/types";
 import { BranchCleanupPanel } from "./branchCleanupPanel";
 import { getBranchLabels } from "./branchLabels";
 import { buildCommitContextMenuItems } from "./commitMenu";
@@ -444,6 +444,9 @@ class GitKeizuView {
     file: GG.WorktreeFile;
     phase: "graph" | "walking" | "entries";
     entries?: GG.FileHistoryEntry[] | null;
+    generation?: number;
+    lostFocus?: boolean;
+    focusGraph?: true;
   };
   private selectionGeneration = 0;
   private pathHighlight: PathHighlightController;
@@ -501,6 +504,9 @@ class GitKeizuView {
   // The row the next key acts on: separate from the details, compare, HEAD and history states.
   private rowTarget: RowTarget | null = null;
   private readonly keydownListener = (e: KeyboardEvent) => this.handleKeyboardShortcut(e);
+  private readonly worktreeBlurListener = () => {
+    if (this.pendingWorktree) this.pendingWorktree = { ...this.pendingWorktree, lostFocus: true };
+  };
   private readonly disposeFocusContext: () => void;
   private viewportResizeObserver?: ResizeObserver;
 
@@ -698,6 +704,7 @@ class GitKeizuView {
       }
     });
     document.addEventListener("keydown", this.keydownListener);
+    window.addEventListener("blur", this.worktreeBlurListener);
     this.observeWindowSizeChanges();
     this.observeWebviewStyleChanges();
     this.observeWebviewScroll();
@@ -1294,6 +1301,7 @@ class GitKeizuView {
     this.flushPendingLoadCommits();
     this.trySearchMove();
     this.acknowledgeWorktreeGraph();
+    this.selectLoadedWorktreeHistory();
   }
 
   public loadAvatar(email: string, image: string) {
@@ -1340,6 +1348,8 @@ class GitKeizuView {
       )
         return;
       this.armedWorktree = undefined;
+      this.fileHistory.cancelPending();
+      this.announceStatus("");
       const { repo, viewId, invocationId, originHash } = message;
       this.pendingWorktree = {
         file: message.file,
@@ -1363,9 +1373,72 @@ class GitKeizuView {
       this.pendingWorktree = undefined;
       return;
     }
-    if (pending.phase === "walking") {
-      this.pendingWorktree = { ...pending, phase: "entries", entries: message.entries };
+    if (pending.phase !== "walking") return;
+    this.pendingWorktree = {
+      ...pending,
+      phase: "entries",
+      entries: message.entries,
+      focusGraph: message.focusGraph
+    };
+    this.selectLoadedWorktreeHistory();
+  }
+
+  private selectLoadedWorktreeHistory(): void {
+    const pending = this.pendingWorktree;
+    if (pending?.phase !== "entries" || pending.entries === undefined) return;
+    if (
+      pending.key.repo !== this.currentRepo ||
+      pending.generation !== this.historyGeneration ||
+      !this.getAppliedSearchHistory()
+    ) {
+      this.finishWorktreeHistory(pending.key, "cancelled");
+      return;
     }
+    if (this.activeBranchRequest || this.activeHistoryRequest) return;
+    if (pending.entries === null || pending.entries.length === 0) {
+      this.announceStatus(
+        t(
+          pending.entries === null ? "fileHistory.lookupFailed" : "fileHistory.empty",
+          pending.file.filePath
+        ),
+        true
+      );
+      this.finishWorktreeHistory(pending.key, "cancelled");
+      return;
+    }
+    const hashes = new Set(pending.entries.map((entry) => entry.hash));
+    const winner = this.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
+    if (!winner) return;
+
+    // A newly opened active panel can still have DOM focus parked in the workbench.
+    const focusList =
+      this.inWorktreeHistoryFocusScope() &&
+      (document.hasFocus() || (pending.focusGraph && !pending.lostFocus));
+    const installed = this.fileHistory.activateWorktree(pending.file, pending.entries, winner.hash);
+    const row = installed ? this.findRowByHash(winner.hash) : null;
+    if (!row) {
+      this.announceStatus(t("fileHistory.lookupFailed", pending.file.filePath), true);
+      this.finishWorktreeHistory(pending.key, "cancelled");
+      return;
+    }
+    this.setRowTarget(winner.hash);
+    if (focusList) row.focus({ preventScroll: true });
+    this.finishWorktreeHistory(pending.key, "selected");
+  }
+
+  private inWorktreeHistoryFocusScope(): boolean {
+    const active = document.activeElement;
+    return (
+      !isDialogActive() &&
+      !isContextMenuActive() &&
+      (this.isListScopeTarget(active) || this.resolveFocusedRow(active) !== null)
+    );
+  }
+
+  private finishWorktreeHistory(key: GG.EntryKey, outcome: "selected" | "cancelled"): void {
+    this.pendingWorktree = undefined;
+    this.dismissedWorktree = key.invocationId;
+    sendMessage({ command: "finishWorktreeHistory", ...key, outcome });
   }
 
   private acknowledgeWorktreeGraph(): boolean {
@@ -1379,7 +1452,7 @@ class GitKeizuView {
       !this.getAppliedSearchHistory()
     )
       return false;
-    this.pendingWorktree = { ...pending, phase: "walking" };
+    this.pendingWorktree = { ...pending, phase: "walking", generation: this.historyGeneration };
     sendMessage({ command: "worktreeHistoryApplied", ...pending.key });
     return true;
   }
@@ -2539,9 +2612,12 @@ class GitKeizuView {
   }
 
   // Polite notices live outside the graph, so a re-render never re-reads the whole list (R4.8).
-  private announceStatus(text: string) {
+  private announceStatus(text: string, visible = false) {
     const notice = document.getElementById(STATUS_NOTICE_ID);
-    if (notice !== null) notice.textContent = text;
+    if (notice !== null) {
+      notice.classList.toggle("visuallyHidden", !visible);
+      notice.textContent = text;
+    }
   }
 
   private updateCurrentBtnState() {
@@ -2957,6 +3033,7 @@ class GitKeizuView {
       this.findWidget.endHistorySearch("idle");
     this.viewportResizeObserver?.disconnect();
     document.removeEventListener("keydown", this.keydownListener);
+    window.removeEventListener("blur", this.worktreeBlurListener);
     this.disposeFocusContext();
   }
 

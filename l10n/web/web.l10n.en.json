@@ -117,6 +117,8 @@
   "fileHistory.exit": "Exit",
   "fileHistory.notInFirstParentDiff": "This file's change is not part of the diff against the first parent.",
   "fileHistory.noResults": "No history was found for this file.",
+  "fileHistory.empty": "No commits were found in the history of “{0}”.",
+  "fileHistory.lookupFailed": "Could not load the history of “{0}”.",
   "pathHighlight.menu": "Highlight path",
   "Direct parents and children": "Direct parents and children",
   "Ancestors and descendants": "Ancestors and descendants",
