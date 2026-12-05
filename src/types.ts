@@ -531,6 +531,7 @@ export interface RequestLoadCommits {
   pageToken?: number;
   repo: string;
   branches: string[];
+  extraStarts?: string[];
   maxCommits: number;
   showRemoteBranches: boolean;
   hard: boolean;
@@ -542,6 +543,30 @@ export type SearchHistoryInfo =
   | { kind: "verified"; snapshot: string; hashes: string[]; requestedCount: number }
   | { kind: "historyChanged" }
   | { kind: "unavailable" };
+
+export type FileGraphQuery = Pick<
+  RequestLoadCommits,
+  "repo" | "branches" | "authors" | "showRemoteBranches" | "commitOrdering"
+> & { extraStarts: string[] };
+
+export type FileRowEvidence =
+  | { kind: "verified"; snapshot: string }
+  | { kind: "changed" | "unavailable" };
+
+export interface ProbeInput {
+  query: FileGraphQuery;
+  depth: number;
+  prefix: Extract<SearchHistoryInfo, { kind: "verified" }> | null;
+  appliedRows: FileRowEvidence | null;
+}
+
+export type ProbeResult =
+  | { kind: "found"; proofId: string; query: FileGraphQuery; hash: string; position: number | null }
+  | { kind: "end" | "changed" | "error" | "cancelled" };
+
+export type FileGraphResult =
+  | { kind: "ready"; load: ResponseLoadCommits }
+  | { kind: "changed" | "error" | "cancelled" };
 
 export interface SearchOwner {
   viewId: string;
@@ -556,6 +581,7 @@ export interface SearchRequestKey extends SearchOwner {
 export interface RequestStartHistorySearch extends SearchRequestKey {
   command: "startHistorySearch";
   branches: string[];
+  extraStarts?: string[];
   authors: string[];
   showRemoteBranches: boolean;
   commitOrdering: CommitOrdering;
@@ -602,6 +628,7 @@ export interface ResponseLoadCommits {
   requestId?: string;
   pageToken?: number;
   history?: SearchHistoryInfo;
+  fileRowEvidence?: FileRowEvidence;
   commits: GitCommitNode[];
   head: string | null;
   moreCommitsAvailable: boolean;
@@ -616,6 +643,7 @@ export interface ResponseAppendCommits {
   repo: string;
   from: number;
   baseCount: number;
+  fileRowEvidence?: FileRowEvidence;
   commits: GitCommitNode[];
   moreCommitsAvailable: boolean;
   pageToken?: number;
