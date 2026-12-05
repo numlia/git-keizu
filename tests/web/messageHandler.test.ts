@@ -21,6 +21,7 @@ import { showPushRemoteDialog } from "../../web/refMenu";
 
 function createMockGitKeizuView(): GitKeizuViewAPI {
   return {
+    receiveWorktreeHistory: vi.fn(),
     setCommitOrdering: vi.fn(),
     acceptCommitDetails: vi.fn(() => true),
     hideCommitDetails: vi.fn(),

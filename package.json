@@ -95,12 +95,44 @@
         }
       },
       {
+        "command": "git-keizu.showFileHistory",
+        "title": "%command.showFileHistory.title%"
+      },
+      {
+        "command": "git-keizu.showFileHistoryFromExplorer",
+        "title": "%command.showFileHistory.title%"
+      },
+      {
         "category": "%command.category%",
         "command": "git-keizu.clearAvatarCache",
         "title": "%command.clearAvatarCache.title%"
       }
     ],
     "menus": {
+      "editor/context": [
+        {
+          "command": "git-keizu.showFileHistory",
+          "when": "resourceScheme == file || resourceScheme == vscode-remote",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "git-keizu.showFileHistoryFromExplorer",
+          "when": "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "git-keizu.showFileHistory",
+          "when": "false"
+        },
+        {
+          "command": "git-keizu.showFileHistoryFromExplorer",
+          "when": "false"
+        }
+      ],
       "scm/title": [
         {
           "command": "git-keizu.view",

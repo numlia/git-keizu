@@ -135,6 +135,7 @@ export interface WorktreePathViewState {
 }
 
 export interface GitKeizuViewState {
+  worktreeHistoryRepo?: string;
   viewId: string;
   commitOrdering: CommitOrdering;
   dateFormat: DateFormat;
@@ -426,6 +427,39 @@ export type FileResolution =
   | { kind: "absent"; filePath: string }
   | { kind: "ineligible" | "unborn" | "unsupported" | "changed" | "error" };
 
+export interface EntryKey {
+  invocationId: string;
+  viewId: string;
+  repo: string;
+  originHash: string;
+}
+
+export function sameEntryKey(a: EntryKey, b: EntryKey): boolean {
+  return (
+    a.viewId === b.viewId &&
+    a.invocationId === b.invocationId &&
+    a.repo === b.repo &&
+    a.originHash === b.originHash
+  );
+}
+
+export type WorktreeHistoryRequest =
+  | { command: "fileHistoryViewReady"; viewId: string }
+  | ({ command: "worktreeHistoryApplied" } & EntryKey)
+  | ({ command: "finishWorktreeHistory"; outcome: "selected" | "cancelled" } & EntryKey)
+  | {
+      command: "worktreeHistoryViewAction";
+      viewId: string;
+      invocationId: string;
+      action: "interrupt" | "leave";
+    };
+
+export type WorktreeHistoryEvent =
+  | { command: "armWorktreeHistory"; viewId: string; invocationId: string }
+  | ({ command: "beginWorktreeHistory"; file: WorktreeFile; refresh?: true } & EntryKey)
+  | ({ command: "worktreeHistoryEntries"; entries: FileHistoryEntry[] | null } & EntryKey)
+  | ({ command: "revokeWorktreeHistory" } & EntryKey);
+
 export interface FileHistoryEntry {
   hash: string;
   parentHashes: string[];
@@ -467,6 +501,8 @@ export interface ResponseLoadBranchCleanup {
 
 export interface RequestLoadBranches {
   command: "loadBranches";
+  viewId: string;
+  selectionGeneration: number;
   requestId: string;
   repo: string;
   showRemoteBranches: boolean;
@@ -625,6 +661,7 @@ export interface ResponsePushTag {
 
 export interface ResponseRefresh {
   command: "refresh";
+  resume?: true;
 }
 
 export interface ResponseSelectRepo {
@@ -908,6 +945,7 @@ export interface ResponseCleanUntrackedFiles {
 }
 
 export type RequestMessage =
+  | WorktreeHistoryRequest
   | RequestStartHistorySearch
   | RequestNextHistorySearch
   | RequestCancelHistorySearch
@@ -956,6 +994,7 @@ export type RequestMessage =
   | RequestViewDiff;
 
 export type ResponseMessage =
+  | WorktreeHistoryEvent
   | ResponseHistorySearchBatch
   | ResponseHistorySearchValidation
   | ResponseAddTag

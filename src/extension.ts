@@ -21,6 +21,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const diffDocProvider = new DiffDocProvider(dataSource);
   const savedDiffs = new SavedDiffFileSystem();
 
+  const showFileHistory = (getResource: () => unknown) =>
+    GitKeizuView.showFileHistory(
+      getResource,
+      context,
+      dataSource,
+      extensionState,
+      avatarManager,
+      repoManager,
+      savedDiffs
+    );
+
   context.subscriptions.push(
     outputChannel,
     vscode.commands.registerCommand("git-keizu.view", (arg?: unknown) => {
@@ -48,6 +59,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("git-keizu.clearAvatarCache", () => {
       avatarManager.clearCache();
     }),
+    vscode.commands.registerCommand("git-keizu.showFileHistory", (...args: unknown[]) =>
+      showFileHistory(() =>
+        args.length === 0 ? vscode.window.activeTextEditor?.document.uri : args[0]
+      )
+    ),
+    vscode.commands.registerCommand("git-keizu.showFileHistoryFromExplorer", (resource?: unknown) =>
+      showFileHistory(() => resource)
+    ),
     // Register both the provider instance and the registration disposable: unregistering alone
     // does not release the provider's internal subscription and event emitter.
     diffDocProvider,

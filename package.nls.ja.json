@@ -2,6 +2,7 @@
   "command.category": "Git Keizu",
   "command.view.title": "Git Keizu を表示 (git log)",
   "command.clearAvatarCache.title": "アバターキャッシュをクリア",
+  "command.showFileHistory.title": "Git Keizu でファイル履歴を表示",
   "config.title": "Git Keizu",
   "config.dateFormat.enum.dateAndTime": "日付と時刻を表示します。例: \"19 Mar 2019 21:34\"",
   "config.dateFormat.enum.dateOnly": "日付のみを表示します。例: \"19 Mar 2019\"",

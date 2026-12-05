@@ -284,7 +284,14 @@ const DEFAULT_SUBSCRIPTION_PUSH_RESULT = 10;
 const MICROTASK_FLUSH_ROUNDS = 5;
 const ZERO_CALLS = 0;
 const ONE_CALL = 1;
-const TWO_COMMANDS = 2;
+const EDITOR_HISTORY_COMMAND = "git-keizu.showFileHistory";
+const EXPLORER_HISTORY_COMMAND = "git-keizu.showFileHistoryFromExplorer";
+const REGISTERED_COMMANDS = [
+  VIEW_COMMAND,
+  CLEAR_AVATAR_CACHE_COMMAND,
+  EDITOR_HISTORY_COMMAND,
+  EXPLORER_HISTORY_COMMAND
+];
 
 function createMockContext(
   pushMock = vi.fn(() => DEFAULT_SUBSCRIPTION_PUSH_RESULT)
@@ -548,17 +555,10 @@ describe("extension", () => {
           mocks.extensionStateInstance,
           mocks.statusBarItemInstance
         );
-        expect(mocks.registerCommand).toHaveBeenCalledTimes(TWO_COMMANDS);
-        expect(mocks.registerCommand).toHaveBeenNthCalledWith(
-          ONE_CALL,
-          VIEW_COMMAND,
-          expect.any(Function)
-        );
-        expect(mocks.registerCommand).toHaveBeenNthCalledWith(
-          TWO_COMMANDS,
-          CLEAR_AVATAR_CACHE_COMMAND,
-          expect.any(Function)
-        );
+        expect(mocks.registerCommand).toHaveBeenCalledTimes(REGISTERED_COMMANDS.length);
+        for (const command of REGISTERED_COMMANDS) {
+          expect(mocks.registerCommand).toHaveBeenCalledWith(command, expect.any(Function));
+        }
         expect(mocks.diffDocProviderConstruct).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.diffDocProviderConstruct).toHaveBeenCalledWith(mocks.dataSourceInstance);
         expect(mocks.registerTextDocumentContentProvider).toHaveBeenCalledTimes(ONE_CALL);
@@ -575,6 +575,8 @@ describe("extension", () => {
           mocks.outputChannel,
           getCommandDisposable(VIEW_COMMAND),
           getCommandDisposable(CLEAR_AVATAR_CACHE_COMMAND),
+          getCommandDisposable(EDITOR_HISTORY_COMMAND),
+          getCommandDisposable(EXPLORER_HISTORY_COMMAND),
           getDiffDocProviderInstance(),
           getTextDocumentDisposable(),
           mocks.savedDiffsInstance,
@@ -637,7 +639,7 @@ describe("extension", () => {
         await expectRejectedError(activate(toExtensionContext(context)), PUSH_FAILED_MESSAGE);
 
         // Then: the same Error and message are propagated and the activation log is never written
-        expect(mocks.registerCommand).toHaveBeenCalledTimes(TWO_COMMANDS);
+        expect(mocks.registerCommand).toHaveBeenCalledTimes(REGISTERED_COMMANDS.length);
         expect(mocks.registerTextDocumentContentProvider).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledTimes(ONE_CALL);

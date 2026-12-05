@@ -12,6 +12,7 @@ import type {
   ResponseLoadCommits,
   ResponseMessage,
   SearchRequestKey,
+  WorktreeHistoryEvent,
   WorktreePathViewState
 } from "../src/types";
 import { hideDialog, showErrorDialog } from "./dialogs";
@@ -20,9 +21,10 @@ import { t } from "./i18n";
 import { showPushRemoteDialog } from "./refMenu";
 import { refreshGraphOrDisplayError } from "./utils";
 
-export type RefreshMode = "soft" | "forceRender" | "hard";
+export type RefreshMode = "soft" | "forceRender" | "hard" | "resume";
 
 export interface GitKeizuViewAPI {
+  receiveWorktreeHistory(response: WorktreeHistoryEvent): void;
   setCommitOrdering(ordering: CommitOrdering): void;
   acceptCommitDetails(key: SearchRequestKey | undefined, hash?: string): boolean;
   receiveHistorySearchBatch(response: ResponseHistorySearchBatch): void;
@@ -45,6 +47,12 @@ export interface GitKeizuViewAPI {
 
 export function handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): void {
   switch (msg.command) {
+    case "armWorktreeHistory":
+    case "beginWorktreeHistory":
+    case "worktreeHistoryEntries":
+    case "revokeWorktreeHistory":
+      gitKeizu.receiveWorktreeHistory(msg);
+      break;
     case "setCommitOrdering":
       gitKeizu.setCommitOrdering(msg.ordering);
       break;
@@ -236,7 +244,7 @@ export function handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): 
       refreshOrError(gitKeizu, msg.status, t("error.renameBranch"));
       break;
     case "refresh":
-      gitKeizu.refresh("soft");
+      gitKeizu.refresh(msg.resume ? "resume" : "soft");
       break;
     case "resetToCommit":
       refreshOrError(gitKeizu, msg.status, t("error.resetToCommit"));

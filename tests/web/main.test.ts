@@ -1067,6 +1067,7 @@ function setupTestDOM(): void {
 
 function setupViewState(): void {
   (globalThis as Record<string, unknown>).viewState = {
+    viewId: "graph-document",
     repos: { [TEST_REPO]: { columnWidths: null } },
     lastActiveRepo: TEST_REPO,
     dateFormat: "Date & Time",
@@ -9795,6 +9796,8 @@ describe("Branch cleanup panel wiring (S49)", () => {
     expect(branchRequests).toHaveLength(1);
     expect(branchRequests[0]).toEqual({
       command: "loadBranches",
+      viewId: "graph-document",
+      selectionGeneration: 1,
       requestId: expect.any(String),
       repo: TEST_REPO,
       showRemoteBranches: true,

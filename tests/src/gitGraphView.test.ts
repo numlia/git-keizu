@@ -4029,6 +4029,13 @@ describe("GitKeizuView loadBranches watcher orchestration", () => {
   const repoA = "/test/repo-a";
   const repoB = "/test/repo-b";
 
+  async function branchContext() {
+    const panel = vi.mocked(vscode.window.createWebviewPanel).mock.results.at(-1)!.value;
+    await vi.waitFor(() => expect(panel.webview.html).toContain("var viewState = "));
+    const state = JSON.parse(panel.webview.html.match(/var viewState = (.+?);/)![1]);
+    return { viewId: state.viewId, selectionGeneration: 1 };
+  }
+
   function createViewDeps() {
     const getBranches = vi.fn().mockResolvedValue({
       branches: ["main"],
@@ -4107,6 +4114,7 @@ describe("GitKeizuView loadBranches watcher orchestration", () => {
 
     // When: loadBranches is received for a new repo
     await mocks.messageHandler.current!({
+      ...(await branchContext()),
       command: "loadBranches",
       repo: repoA,
       requestId: "open-a",
@@ -4145,7 +4153,9 @@ describe("GitKeizuView loadBranches watcher orchestration", () => {
       deps.repoManager,
       savedDiffs
     );
+    const owner = await branchContext();
     await mocks.messageHandler.current!({
+      ...owner,
       command: "loadBranches",
       repo: repoA,
       requestId: "open-a",
@@ -4156,6 +4166,7 @@ describe("GitKeizuView loadBranches watcher orchestration", () => {
 
     // When: loadBranches is received again for the same repo
     await mocks.messageHandler.current!({
+      ...owner,
       command: "loadBranches",
       repo: repoA,
       requestId: "refresh-a",
@@ -4200,6 +4211,7 @@ describe("GitKeizuView loadBranches watcher orchestration", () => {
 
     // When: loadBranches is received for repoB
     await mocks.messageHandler.current!({
+      ...(await branchContext()),
       command: "loadBranches",
       repo: repoB,
       requestId: "open-b",
