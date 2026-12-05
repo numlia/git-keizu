@@ -1,7 +1,9 @@
 import * as cp from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readFile, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import * as path from "node:path";
+
+import { Uri } from "vscode";
 
 import {
   BRANCH_SNAPSHOT_FORMAT,
@@ -39,6 +41,7 @@ import {
   CheckoutBranchResult,
   CommitOrdering,
   FileHistoryEntry,
+  FileResolution,
   GitCommandStatus,
   GitCommit,
   GitCommitDetails,
@@ -59,9 +62,10 @@ import {
   SearchHistoryInfo,
   UNCOMMITTED_CHANGES_HASH,
   VALID_UNCOMMITTED_RESET_MODES,
-  WorktreeCollection
+  WorktreeCollection,
+  WorktreeFile
 } from "./types";
-import { evalPromises, getPathFromStr, isValidCommitHash } from "./utils";
+import { evalPromises, getPathFromStr, getPathFromUri, isValidCommitHash } from "./utils";
 import { parseWorktreeList } from "./worktree";
 
 const eolRegex = /\r\n|\r|\n/g;
@@ -88,6 +92,13 @@ const HISTORY_ANCESTRY_FILES = ["shallow", "info/grafts"];
 const HISTORY_CONFIG_PATTERN = "^(core\\.usereplacerefs|mailmap\\.(file|blob)|log\\.mailmap)$";
 const GIT_CONFIG_NO_MATCH = 1;
 const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const SHA1_HEX_LENGTH = 40;
+const GIT_QUIET_NEGATIVE = 1;
+const GIT_INITIAL_HEAD = "(initial)";
+const GIT_DETACHED_HEAD = "(detached)";
+const STATUS_HEAD_HEADER = "# branch.head ";
+const STATUS_OID_HEADER = "# branch.oid ";
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export const COMMIT_ORDER_FLAGS: Readonly<Record<CommitOrdering, string>> = {
   date: "--date-order",
@@ -162,6 +173,42 @@ const PUSH_REFSPEC_SEPARATOR = ":";
  * mistaken for an empty result.
  */
 type GitQueryResult = { kind: "ok"; stdout: string } | { kind: "error"; status: string };
+
+type GitProcessResult =
+  | { kind: "error"; error: Error }
+  | { kind: "exit"; code: number | null; stdout: string; stderr: string };
+
+function successfulGitLine(result: GitProcessResult): string | null {
+  return result.kind === "exit" && result.code === 0 && result.stdout.endsWith("\n")
+    ? result.stdout.slice(0, -1)
+    : null;
+}
+
+function isQuietNegative(result: GitProcessResult): boolean {
+  return (
+    result.kind === "exit" &&
+    result.code === GIT_QUIET_NEGATIVE &&
+    result.stdout === "" &&
+    result.stderr === ""
+  );
+}
+
+function statusHeader(lines: readonly string[], prefix: string): string | null {
+  const matches = lines.filter((line) => line.startsWith(prefix));
+  return matches.length === 1 ? matches[0].slice(prefix.length) : null;
+}
+
+function classifyTreeEntry(stdout: string, file: WorktreeFile): FileResolution {
+  if (stdout === "") return { kind: "absent", filePath: file.filePath };
+  const tab = stdout.indexOf(TAB_SEPARATOR);
+  if (tab < 0 || stdout.slice(tab + 1) !== `${file.filePath}\0`) return { kind: "error" };
+  const header =
+    /^(100644 blob|100755 blob|120000 blob|040000 tree|160000 commit) [a-f0-9]{40}$/.exec(
+      stdout.slice(0, tab)
+    );
+  if (header === null) return { kind: "error" };
+  return header[1].endsWith(" blob") ? { kind: "ok", file } : { kind: "ineligible" };
+}
 
 type RemoteNamesResult = { kind: "ok"; remotes: string[] } | { kind: "error"; status: string };
 
@@ -1205,6 +1252,167 @@ export class DataSource {
   }
 
   /**
+   * Resolve directory aliases without dereferencing the selected leaf, which
+   * may itself be a tracked (and possibly dangling) symlink.
+   */
+  public async resolveWorktreeFile(fsPath: string, signal: AbortSignal): Promise<FileResolution> {
+    if (
+      !path.isAbsolute(fsPath) ||
+      Buffer.from(fsPath).toString() !== fsPath ||
+      fsPath.includes("\0")
+    ) {
+      return { kind: "ineligible" };
+    }
+    if (signal.aborted) return { kind: "error" };
+    try {
+      const entry = await lstat(fsPath);
+      if (!entry.isFile() && !entry.isSymbolicLink()) return { kind: "ineligible" };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return { kind: code === "ENOENT" || code === "ENOTDIR" ? "ineligible" : "error" };
+    }
+    try {
+      const parent = strictUtf8.decode(
+        await realpath(path.dirname(fsPath), { encoding: "buffer" })
+      );
+      const rootResult = await this.spawnGitProcess(
+        ["rev-parse", "--show-toplevel"],
+        parent,
+        signal
+      );
+      const topLevel = successfulGitLine(rootResult);
+      if (topLevel === null) {
+        return rootResult.kind === "exit" &&
+          rootResult.stderr.startsWith("fatal: not a git repository (or any ")
+          ? { kind: "ineligible" }
+          : { kind: "error" };
+      }
+      if (!path.isAbsolute(topLevel)) return { kind: "error" };
+      const root = strictUtf8.decode(await realpath(topLevel, { encoding: "buffer" }));
+      const repo = getPathFromUri(Uri.file(root));
+      const relative = path.relative(root, path.join(parent, path.basename(fsPath)));
+      const filePath = relative.split(path.sep).join("/");
+      if (
+        !path.isAbsolute(repo) ||
+        path.relative(root, repo) !== "" ||
+        path.isAbsolute(relative) ||
+        normalizeFileHistoryPath(filePath) !== filePath
+      ) {
+        return { kind: "ineligible" };
+      }
+      const captured = await this.captureWorktreeHead(repo, filePath, signal);
+      if (captured.kind !== "ok") return captured;
+      const tree = await this.spawnGitProcess(
+        [
+          "--literal-pathspecs",
+          "ls-tree",
+          "-z",
+          "--full-tree",
+          captured.file.originHash,
+          "--",
+          filePath
+        ],
+        repo,
+        signal
+      );
+      return tree.kind === "exit" && tree.code === 0 && !signal.aborted
+        ? classifyTreeEntry(tree.stdout, captured.file)
+        : { kind: "error" };
+    } catch {
+      return { kind: "error" };
+    }
+  }
+
+  private async readWorktreeAttachment(
+    repo: string,
+    signal: AbortSignal
+  ): Promise<string | null | undefined> {
+    const result = await this.spawnGitProcess(["symbolic-ref", "--quiet", "HEAD"], repo, signal);
+    if (isQuietNegative(result)) return null;
+    const ref = successfulGitLine(result);
+    return ref !== null && ref.startsWith(REFS_HEADS_PREFIX) && isValidRefName(ref)
+      ? ref
+      : undefined;
+  }
+
+  private async captureWorktreeHead(
+    repo: string,
+    filePath: string,
+    signal: AbortSignal
+  ): Promise<FileResolution> {
+    const branchRef = await this.readWorktreeAttachment(repo, signal);
+    if (branchRef === undefined) return { kind: "error" };
+    const revision = await this.spawnGitProcess(
+      ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+      repo,
+      signal
+    );
+    const originHash = successfulGitLine(revision);
+    if (!isQuietNegative(revision) && (originHash === null || !FULL_OBJECT_ID.test(originHash)))
+      return { kind: "error" };
+
+    // Ask only for checkout headers. A status refresh must not update the user's index.
+    const status = successfulGitLine(
+      await this.spawnGitProcess(
+        [
+          "--no-optional-locks",
+          "status",
+          "--porcelain=v2",
+          "--branch",
+          "--untracked-files=no",
+          "--no-ahead-behind",
+          "--",
+          ":(exclude,top)**"
+        ],
+        repo,
+        signal
+      )
+    );
+    if (status === null) return { kind: "error" };
+    const lines = status.split("\n");
+    const head = statusHeader(lines, STATUS_HEAD_HEADER);
+    const oid = statusHeader(lines, STATUS_OID_HEADER);
+    if (
+      head === null ||
+      oid === null ||
+      (oid !== GIT_INITIAL_HEAD && !FULL_OBJECT_ID.test(oid)) ||
+      (head !== GIT_DETACHED_HEAD && !isValidRefName(`${REFS_HEADS_PREFIX}${head}`))
+    )
+      return { kind: "error" };
+    // A real branch may be named "(detached)", the same spelling used by status.
+    const closingRef = await this.readWorktreeAttachment(repo, signal);
+    if (closingRef === undefined || signal.aborted) return { kind: "error" };
+    if (
+      closingRef !== branchRef ||
+      head !== (branchRef?.slice(REFS_HEADS_PREFIX.length) ?? GIT_DETACHED_HEAD)
+    ) {
+      return { kind: "changed" };
+    }
+    if (originHash === null) {
+      if (branchRef === null || oid !== GIT_INITIAL_HEAD) return { kind: "error" };
+      const refs = await this.spawnGitProcess(
+        ["for-each-ref", "--format=%(refname)", "--", branchRef],
+        repo,
+        signal
+      );
+      if (refs.kind !== "exit" || refs.code !== 0 || refs.stderr !== "" || signal.aborted)
+        return { kind: "error" };
+      // An unborn ref has no record. Git also lists its descendants, and warns on broken refs.
+      const listing = successfulGitLine(refs);
+      const absent =
+        refs.stdout === "" ||
+        (listing !== null &&
+          listing
+            .split("\n")
+            .every((ref) => ref.startsWith(`${branchRef}/`) && isValidRefName(ref)));
+      return { kind: absent ? "unborn" : "error" };
+    }
+    if (oid !== originHash) return { kind: "changed" };
+    if (originHash.length !== SHA1_HEX_LENGTH) return { kind: "unsupported" };
+    return { kind: "ok", file: { repo, filePath, originHash, branchRef } };
+  }
+
+  /**
    * Resolve the history of one file from an anchor commit with the lineage
    * query (plus one continuation query per rename), then the merge and
    * ancestry queries. The merge query runs even when the lineage has no
@@ -1215,18 +1423,20 @@ export class DataSource {
   public async getFileHistory(
     repo: string,
     anchorHash: string,
-    filePath: string
+    filePath: string,
+    signal?: AbortSignal
   ): Promise<FileHistoryEntry[] | null> {
     const requestedPath = normalizeFileHistoryPath(filePath);
     if (!isValidCommitHash(anchorHash) || requestedPath === null) return null;
 
-    const lineage = await this.queryFileHistoryLineage(repo, anchorHash, requestedPath);
+    const lineage = await this.queryFileHistoryLineage(repo, anchorHash, requestedPath, signal);
     if (lineage === null) return null;
 
     const boundaryHash = lineage.boundary === null ? null : lineage.boundary.hash;
     const mergeGroups = await this.queryFileHistoryRecords(
       buildMergeQueryArgs(anchorHash, boundaryHash, lineage.historicalPaths),
-      repo
+      repo,
+      signal
     );
     if (mergeGroups === null) return null;
     const lineageHashes = new Set(lineage.entries.map((e) => e.hash));
@@ -1237,9 +1447,9 @@ export class DataSource {
       merge.birthCandidateHashes.length > 0 &&
       lineage.entries.length + merge.entries.length >= FILE_HISTORY_ANCESTRY_MIN_ENTRIES;
     const ancestry = needsAncestry
-      ? await this.queryFileHistoryAncestry(repo, anchorHash, lineage)
+      ? await this.queryFileHistoryAncestry(repo, anchorHash, lineage, signal)
       : null;
-    if (needsAncestry && ancestry === null) return null;
+    if (signal?.aborted || (needsAncestry && ancestry === null)) return null;
 
     return resolveFileHistoryEntries({ requestedPath, lineage, merge, ancestry });
   }
@@ -1256,11 +1466,13 @@ export class DataSource {
   private async queryFileHistoryLineage(
     repo: string,
     anchorHash: string,
-    requestedPath: string
+    requestedPath: string,
+    signal?: AbortSignal
   ): Promise<LineageResult | null> {
     let groups = await this.queryFileHistoryRecords(
       buildLineageQueryArgs(anchorHash, requestedPath),
-      repo
+      repo,
+      signal
     );
     let followedRenames = 0;
     while (groups !== null) {
@@ -1268,7 +1480,7 @@ export class DataSource {
       if (lineage === null) return null;
       const rename = findLineageRename(lineage, followedRenames);
       if (rename === null) return lineage;
-      groups = await this.continueFileHistoryLineage(repo, anchorHash, groups, rename);
+      groups = await this.continueFileHistoryLineage(repo, anchorHash, groups, rename, signal);
       followedRenames++;
     }
     return null;
@@ -1285,12 +1497,14 @@ export class DataSource {
     repo: string,
     anchorHash: string,
     groups: readonly FileHistoryRecordGroup[],
-    rename: FileHistoryEntry
+    rename: FileHistoryEntry,
+    signal?: AbortSignal
   ): Promise<FileHistoryRecordGroup[] | null> {
     for (const startHash of [anchorHash, rename.hash]) {
       const continuation = await this.queryFileHistoryRecords(
         buildLineageQueryArgs(startHash, rename.oldFilePath),
-        repo
+        repo,
+        signal
       );
       if (continuation === null) return null;
       const spliced = spliceLineageContinuation(groups, rename, continuation);
@@ -1301,21 +1515,24 @@ export class DataSource {
 
   private async queryFileHistoryRecords(
     args: string[],
-    repo: string
+    repo: string,
+    signal?: AbortSignal
   ): Promise<FileHistoryRecordGroup[] | null> {
-    const result = await this.runGitQuery(args, repo);
+    const result = await this.runGitQuery(args, repo, signal);
     return result.kind === "error" ? null : parseFileHistoryRecords(result.stdout);
   }
 
   private async queryFileHistoryAncestry(
     repo: string,
     anchorHash: string,
-    lineage: LineageResult
+    lineage: LineageResult,
+    signal?: AbortSignal
   ): Promise<Map<string, string[]> | null> {
     const boundaryParents = lineage.boundary === null ? [] : lineage.boundary.parentHashes;
     const result = await this.runGitQuery(
       buildAncestryQueryArgs(anchorHash, boundaryParents),
-      repo
+      repo,
+      signal
     );
     return result.kind === "error" ? null : parseAncestryGraph(result.stdout);
   }
@@ -1950,8 +2167,12 @@ export class DataSource {
     return lines.join("\n");
   }
 
-  private async runGitQuery(args: string[], repo: string): Promise<GitQueryResult> {
-    const result = await this.spawnGitProcess(args, repo);
+  private async runGitQuery(
+    args: string[],
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<GitQueryResult> {
+    const result = await this.spawnGitProcess(args, repo, signal);
     if (result.kind === "error") {
       return { kind: "error", status: result.error.message.split(eolRegex).join("\n") };
     }
@@ -1980,16 +2201,21 @@ export class DataSource {
 
   private spawnGitProcess(
     args: string[],
-    repo: string
-  ): Promise<
-    | { kind: "error"; error: Error }
-    | { kind: "exit"; code: number | null; stdout: string; stderr: string }
-  > {
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<GitProcessResult> {
     return new Promise((resolve) => {
+      const cancelled = () => resolve({ kind: "error", error: new Error("Git read cancelled.") });
+      if (signal?.aborted) return cancelled();
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
       let err = false;
       const cmd = this.spawnGitChild(args, repo);
+      const abort = () => {
+        cmd.kill();
+        cancelled();
+      };
+      signal?.addEventListener("abort", abort, { once: true });
       cmd.stdout.on("data", (d: string | Buffer) => {
         stdoutChunks.push(Buffer.from(d));
       });
@@ -1997,17 +2223,25 @@ export class DataSource {
         stderrChunks.push(Buffer.from(d));
       });
       cmd.on("error", (e: Error) => {
+        signal?.removeEventListener("abort", abort);
         resolve({ kind: "error", error: e });
         err = true;
       });
       cmd.on("close", (code: number | null) => {
+        signal?.removeEventListener("abort", abort);
         if (err) return;
-        resolve({
-          kind: "exit",
-          code,
-          stdout: Buffer.concat(stdoutChunks).toString(),
-          stderr: Buffer.concat(stderrChunks).toString()
-        });
+        if (signal?.aborted) return cancelled();
+        const bytes = Buffer.concat(stdoutChunks);
+        try {
+          resolve({
+            kind: "exit",
+            code,
+            stdout: signal === undefined ? bytes.toString() : strictUtf8.decode(bytes),
+            stderr: Buffer.concat(stderrChunks).toString()
+          });
+        } catch (error) {
+          resolve({ kind: "error", error: error as Error });
+        }
       });
     });
   }

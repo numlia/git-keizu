@@ -414,6 +414,18 @@ export interface ResponseFetchAvatar {
 
 export type FileHistoryChangeType = "A" | "M" | "D" | "R";
 
+export interface WorktreeFile {
+  repo: string;
+  originHash: string;
+  filePath: string;
+  branchRef: string | null;
+}
+
+export type FileResolution =
+  | { kind: "ok"; file: WorktreeFile }
+  | { kind: "absent"; filePath: string }
+  | { kind: "ineligible" | "unborn" | "unsupported" | "changed" | "error" };
+
 export interface FileHistoryEntry {
   hash: string;
   parentHashes: string[];
