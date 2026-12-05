@@ -3954,6 +3954,7 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     expect(pinnedArgs).toEqual([
       "log",
       NO_WALK_SORTED,
+      "--no-show-signature",
       "--encoding=UTF-8",
       `--format=${GIT_LOG_FORMAT}`,
       HASH_D,
@@ -3982,6 +3983,7 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     expect(pinnedCalls[0]).toEqual([
       "log",
       NO_WALK_SORTED,
+      "--no-show-signature",
       "--encoding=UTF-8",
       `--format=${GIT_LOG_FORMAT}`,
       HASH_C,

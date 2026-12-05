@@ -531,6 +531,39 @@ describe("checked graph candidates", () => {
     });
   });
   // Case: TC-436
+  it("reads the same file, prefix, stream and staged row with signature display enabled", async () => {
+    await put("target", "content");
+    const unsigned = commit(repo);
+    const original = execFileSync("git", ["cat-file", "commit", unsigned], {
+      cwd: repo,
+      encoding: "utf8"
+    });
+    // The signature header is sufficient to exercise Git's human-readable verifier output.
+    const signed = original.replace(
+      "\n\n",
+      "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n dGVzdA==\n -----END PGP SIGNATURE-----\n\n"
+    );
+    const match = execFileSync("git", ["hash-object", "-w", "-t", "commit", "--stdin"], {
+      cwd: repo,
+      input: signed,
+      encoding: "utf8"
+    }).trim();
+    git(repo, "update-ref", "refs/heads/main", match, unsigned);
+    const tip = commit(repo, "unrelated tip");
+    for (const enabled of ["false", "true"]) {
+      git(repo, "config", "log.showSignature", enabled);
+      const signal = fresh();
+      const entries = await ds.getFileHistory(repo, tip, "target", signal, "worktree");
+      expect(entries?.map((entry) => entry.hash)).toEqual([match]);
+      const input = checked(await graph(base(), 1));
+      const hit = await probe([match], base(), signal, 1, input);
+      expect(hit).toMatchObject({ kind: "found", hash: match, position: 2 });
+      if (hit.kind !== "found") throw new Error("Expected a signed match");
+      const stage = await ds.materializeFileHistory(hit.proofId, 2, signal);
+      expect(stage.kind === "ready" && stage.load.commits[1].hash).toBe(match);
+    }
+  });
+  // Case: TC-436
   it("materializes a proven match with a tracked file named HEAD", async () => {
     await put("HEAD", "tracked file");
     git(repo, "add", "--", "HEAD");
@@ -705,8 +738,15 @@ describe("checked graph candidates", () => {
     expect(baseLoad.commits[0].hash).toBe("*");
     const hit = await probe([match], base(), signal, 1, checked(baseLoad));
     if (hit.kind !== "found") throw new Error(`Expected a match, got ${hit.kind}`);
-    intercept((args) => (args.includes("status") && args.includes("-s") ? failed : undefined));
+    const fault = intercept((args) =>
+      args.includes("status") && args.includes("-s") ? failed : undefined
+    );
     expect(await ds.materializeFileHistory(hit.proofId, 3, signal)).toEqual({ kind: "error" });
+    expect(await graph()).toMatchObject({ workingTreeStatusUnavailable: true });
+    fault.mockRestore();
+    const retried = await graph();
+    expect(retried.workingTreeStatusUnavailable).toBeUndefined();
+    expect(retried.commits[0].hash).toBe("*");
   });
   // Case: TC-440
   it("captures and probes a linked branch with Unicode whitespace", async () => {

@@ -9,7 +9,7 @@ const LINE_SEPARATOR = "\n";
 const PATHSPEC_SEPARATOR = "--";
 const EXCLUDE_REVISION_PREFIX = "^";
 const RECORD_FORMAT_ARG = "--format=%x1e%H%x00%P%x00";
-const LOG_DIFF_ARGS = ["--name-status", "--find-renames"];
+const LOG_DIFF_ARGS = ["--no-show-signature", "--name-status", "--find-renames"];
 const HISTORY_DIFF_FILTER = "--diff-filter=AMDR";
 const WORKTREE_LINEAGE_DIFF_FILTER = "--diff-filter=AMDRC";
 const STATUS_ADDED = "A";

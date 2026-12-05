@@ -666,6 +666,7 @@ export const HISTORY_SEARCH_BATCH_SIZE = 26_000;
 
 export interface ResponseLoadCommits {
   logIncomplete?: true;
+  workingTreeStatusUnavailable?: true;
   command: "loadCommits";
   requestId?: string;
   pageToken?: number;

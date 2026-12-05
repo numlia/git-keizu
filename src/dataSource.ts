@@ -652,9 +652,9 @@ export class DataSource {
     }
     return {
       stashes,
-      statusAvailable,
       authorsAvailable: authorList !== null,
       load: {
+        ...(!statusAvailable ? { workingTreeStatusUnavailable: true as const } : {}),
         ...(!completeLog ? { logIncomplete: true as const } : {}),
         commits: commitNodes,
         history,
@@ -693,7 +693,14 @@ export class DataSource {
       };
       const [details, nameStatusFields, numStatFields] = await Promise.all([
         this.spawnGit<GitCommitDetails | null>(
-          ["show", "--quiet", commitHash, `--format=${this.gitCommitDetailsFormat}`],
+          [
+            "show",
+            "--no-show-signature",
+            "--quiet",
+            commitHash,
+            `--format=${this.gitCommitDetailsFormat}`,
+            "--"
+          ],
           repo,
           (stdout) => {
             let lines = stdout.split(eolRegex);
@@ -1977,7 +1984,7 @@ export class DataSource {
     try {
       const invalid = await this.verifyFileCandidates([...attempt.exhausted, proof], signal);
       if (invalid) return { kind: invalid };
-      const { load, authorsAvailable, statusAvailable } = await this.readGraphWindow(
+      const { load, authorsAvailable } = await this.readGraphWindow(
         proof.query,
         depth,
         undefined,
@@ -1987,7 +1994,7 @@ export class DataSource {
         return { kind: "cancelled" };
       if (
         !authorsAvailable ||
-        !statusAvailable ||
+        load.workingTreeStatusUnavailable ||
         load.history.kind === "unavailable" ||
         load.fileRowEvidence.kind === "unavailable"
       )
@@ -2316,6 +2323,7 @@ export class DataSource {
     const args = [
       "log",
       typeof window === "number" ? `--max-count=${window}` : `--skip=${window.skip}`,
+      "--no-show-signature",
       UTF8_OUTPUT_OPTION,
       `--format=${this.gitLogFormat}`,
       COMMIT_ORDER_FLAGS[commitOrdering],
@@ -2352,6 +2360,7 @@ export class DataSource {
     const args = [
       "log",
       NO_WALK_SORTED_OPTION,
+      "--no-show-signature",
       UTF8_OUTPUT_OPTION,
       `--format=${this.gitLogFormat}`,
       ...authorFilterArgs(authors),
@@ -2373,7 +2382,15 @@ export class DataSource {
       return { commits: log.commits, complete: returned.size === heads.length };
     // Filtering can legitimately omit heads. Verify the projected IDs before accepting a short read.
     const ids = await this.runGitQuery(
-      ["log", NO_WALK_SORTED_OPTION, "--format=%H", ...authorFilterArgs(authors), ...heads, "--"],
+      [
+        "log",
+        NO_WALK_SORTED_OPTION,
+        "--no-show-signature",
+        "--format=%H",
+        ...authorFilterArgs(authors),
+        ...heads,
+        "--"
+      ],
       repo,
       signal
     );
@@ -2438,7 +2455,14 @@ export class DataSource {
     const ref = "refs/stash";
     const [log, listing] = await Promise.all([
       this.spawnGitProcess(
-        ["reflog", UTF8_OUTPUT_OPTION, `--format=${this.gitStashFormat}`, ref, "--"],
+        [
+          "reflog",
+          "--no-show-signature",
+          UTF8_OUTPUT_OPTION,
+          `--format=${this.gitStashFormat}`,
+          ref,
+          "--"
+        ],
         repo,
         signal
       ),
