@@ -16,7 +16,7 @@
 > Target Path: `web/main.ts`
 > Test File: `tests/web/main.test.ts`
 
-Verifies the `normalizeCommitLoadCount` helper, which keeps the payload of `requestLoadCommits` at 1 or more even when the old webview state (`prevState.maxCommits`) is 0, negative or non-finite, and also after the increment by Load More or automatic loading.
+Verifies the `normalizeCommitLoadCount` helper, which keeps the payload of `requestLoadCommits` at 1 or more even when the old webview state (`prevState.maxCommits`) is 0, negative or non-finite, and also after the increment by Load More or automatic loading. Counts top out at 2,147,483,646 so Git can read one lookahead row.
 
 | Case ID | Input / Precondition          | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result | Notes                                                                    |
 | ------- | ----------------------------- | -------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------ |

@@ -15,7 +15,7 @@
 > Signature: `initialLoadCommits(): number`, `loadMoreCommits(): number`
 > Target Path: `src/config.ts`
 
-Verifies that `normalizeCommitLoadCount(value, defaultValue)` returns a positive safe integer. Finite fractions are rounded down, zero and negatives become one, and non-finite inputs use the configured default.
+Verifies that `normalizeCommitLoadCount(value, defaultValue)` returns a positive safe integer. Finite fractions are rounded down, zero and negatives become one, non-finite inputs use the configured default, and values above 2,147,483,646 are capped to leave room for Git’s lookahead row.
 
 | Case ID | Input / Precondition         | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result | Notes                              |
 | ------- | ---------------------------- | -------------------------------------------------------------------------- | --------------- | ---------------------------------- |
