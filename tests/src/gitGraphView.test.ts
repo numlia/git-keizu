@@ -1806,6 +1806,7 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
         mocks.getRepos.mockReturnValue({ [SCM_REPO]: REPO_STATE });
         await show(deps);
         const viewId = await ready();
+        await select(viewId, SCM_REPO, 1);
         const hold = createDeferred();
         if (phase === "second registration")
           mockRegisterRepoFromUri.mockResolvedValueOnce(undefined);
@@ -1817,8 +1818,8 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
         await read();
         const key = last("beginWorktreeHistory");
         expect(key.repo).toBe(SCM_REPO);
-        await select(viewId, SCM_REPO, 1);
         await send("worktreeHistoryApplied", key);
+        await send("finishWorktreeHistory", { ...key, outcome: "selected" });
         const reveals = mocks.reveal.mock.calls.length;
         hold.resolve();
         await oldOpen;
@@ -1828,6 +1829,11 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
         expect(events("selectRepo")).toEqual([]);
         expect(deps.mockExtensionState.getLastActiveRepo()).toBe(SCM_REPO);
         expect(mocks.repoFileWatcherStart).toHaveBeenLastCalledWith([`${SCM_REPO}/.git`]);
+        GitKeizuView.currentPanel!.dispose();
+        await show(deps);
+        await ready();
+        const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+        expect(readViewState(panel.webview.html).lastActiveRepo).toBe(SCM_REPO);
       }
     );
     // Case: TC-444
@@ -2187,7 +2193,7 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
     expect(mockRegisterRepoFromUri.mock.calls[0][0]).toBe(rootUri);
   });
 
-  it("records lastActiveRepo before registering the rootUri (TC-378)", async () => {
+  it("records lastActiveRepo after registration and before the first render (TC-378)", async () => {
     // Case: TC-378
     // Given: no panel, an empty repo set, and a registration that resolves manually
     const deps = createDeps();
@@ -2197,15 +2203,16 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
 
     // When: createOrShow is called with the rootUri and the registration completes
     const pending = show(deps, rootUri);
+    expect(setLastActiveRepo).not.toHaveBeenCalled();
     completeRegistration(registration, { [SCM_REPO]: REPO_STATE });
     await pending;
 
-    // Then: setLastActiveRepo is called once with the repo path, before registerRepoFromUri
+    // Then: setLastActiveRepo is called once with the repo path, before creating the panel
     expect(setLastActiveRepo).toHaveBeenCalledTimes(1);
     expect(setLastActiveRepo).toHaveBeenCalledWith(SCM_REPO);
     expect(mockRegisterRepoFromUri).toHaveBeenCalledTimes(1);
     expect(setLastActiveRepo.mock.invocationCallOrder[0]).toBeLessThan(
-      mockRegisterRepoFromUri.mock.invocationCallOrder[0]
+      createWebviewPanelMock.mock.invocationCallOrder[0]
     );
   });
 
@@ -2254,9 +2261,8 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
     // When: createOrShow is called with the rootUri while the registration is pending
     const pending = show(deps, rootUri);
 
-    // Then: the repo is recorded and registered even though it is already known
-    expect(setLastActiveRepo).toHaveBeenCalledTimes(1);
-    expect(setLastActiveRepo).toHaveBeenCalledWith(SCM_REPO);
+    // Then: registration starts without claiming the next panel’s repository
+    expect(setLastActiveRepo).not.toHaveBeenCalled();
     expect(mockRegisterRepoFromUri).toHaveBeenCalledTimes(1);
     // And: neither reveal nor selectRepo happens before the registration resolves
     expect(mocks.reveal).toHaveBeenCalledTimes(0);
@@ -2267,6 +2273,7 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
     await pending;
 
     // Then: the panel is revealed once, the repo is selected once, and the record precedes reveal
+    expect(setLastActiveRepo).toHaveBeenCalledExactlyOnceWith(SCM_REPO);
     expect(mocks.reveal).toHaveBeenCalledTimes(1);
     expect(sentMessages("selectRepo")).toEqual([{ command: "selectRepo", repo: SCM_REPO }]);
     expect(setLastActiveRepo.mock.invocationCallOrder[0]).toBeLessThan(
@@ -2288,7 +2295,7 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
     completeRegistration(registration, { [TEST_REPO]: REPO_STATE, [SCM_REPO]: REPO_STATE });
     await pending;
 
-    // Then: the repo is registered exactly once (no second call from selectRepoFromUri)
+    // Then: the repo is registered exactly once before selection
     expect(mockRegisterRepoFromUri).toHaveBeenCalledTimes(1);
     expect(sentMessages("selectRepo")).toEqual([{ command: "selectRepo", repo: SCM_REPO }]);
   });

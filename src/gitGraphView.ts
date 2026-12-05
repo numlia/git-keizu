@@ -651,8 +651,8 @@ export class GitKeizuView {
       : undefined;
     const generation = GitKeizuView.openGeneration;
 
+    const repo = rootUri && getPathFromUri(rootUri);
     if (rootUri !== undefined) {
-      extensionState.setLastActiveRepo(getPathFromUri(rootUri));
       // The first render reads the registered repo set, so the SCM repo must be registered
       // before the panel exists; otherwise a workspace whose root is not a repo gets the
       // "unable to load" page.
@@ -664,11 +664,15 @@ export class GitKeizuView {
       return;
     }
 
-    if (GitKeizuView.currentPanel) {
-      GitKeizuView.currentPanel.panel.reveal(column);
-      if (rootUri !== undefined) {
-        await GitKeizuView.currentPanel.selectRepoFromUri(rootUri, repoManager, generation);
-      }
+    const panel = GitKeizuView.currentPanel;
+    if (panel && rootUri && repo !== undefined && !(repo in repoManager.getRepos())) {
+      await repoManager.registerRepoFromUri(rootUri);
+      if (generation !== GitKeizuView.openGeneration || panel !== GitKeizuView.currentPanel) return;
+    }
+    if (repo !== undefined) extensionState.setLastActiveRepo(repo);
+    if (panel) {
+      panel.panel.reveal(column);
+      if (repo !== undefined) panel.sendMessage({ command: "selectRepo", repo });
       return;
     }
 
@@ -1455,20 +1459,6 @@ export class GitKeizuView {
       command: "setWorktreePath",
       worktreePath: currentWorktreePathViewState()
     });
-  }
-
-  private async selectRepoFromUri(
-    rootUri: vscode.Uri,
-    repoManager: RepoManager,
-    generation: number
-  ) {
-    const repoPath = getPathFromUri(rootUri);
-    const repos = repoManager.getRepos();
-    if (!(repoPath in repos)) {
-      await repoManager.registerRepoFromUri(rootUri);
-    }
-    if (generation === GitKeizuView.openGeneration && GitKeizuView.currentPanel === this)
-      this.sendMessage({ command: "selectRepo", repo: repoPath });
   }
 
   public dispose() {
