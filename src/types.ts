@@ -26,6 +26,8 @@ export interface GitCommitNode {
   message: string;
   refs: GitRef[];
   stash: GitCommitStash | null;
+  /** The row is a stash or its membership could not be determined. */
+  fileHistoryIneligible?: true;
 }
 
 export interface GitCommit {
@@ -422,7 +424,12 @@ export interface WorktreeFile {
 }
 
 export function isWorktreeHistoryMatch(row: GitCommitNode, hashes: ReadonlySet<string>): boolean {
-  return row.hash !== UNCOMMITTED_CHANGES_HASH && row.stash === null && hashes.has(row.hash);
+  return (
+    row.hash !== UNCOMMITTED_CHANGES_HASH &&
+    row.stash === null &&
+    !row.fileHistoryIneligible &&
+    hashes.has(row.hash)
+  );
 }
 
 export type FileResolution =
@@ -666,6 +673,8 @@ export const HISTORY_SEARCH_BATCH_SIZE = 26_000;
 
 export interface ResponseLoadCommits {
   logIncomplete?: true;
+  /** Whether the displayed window includes all supplemental worktree and stash rows. */
+  supplementalRowsComplete?: boolean;
   workingTreeStatusUnavailable?: true;
   command: "loadCommits";
   requestId?: string;

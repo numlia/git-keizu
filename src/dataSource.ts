@@ -469,6 +469,10 @@ export class DataSource {
       worktrees: listing.worktrees,
       refData,
       stashes: stashData.stashes,
+      uncertainStashes: stashData.complete
+        ? undefined
+        : await this.readStashMembership(repo, stashData.tip, signal),
+      supplementalRowsComplete: listing.complete && pins.complete && stashData.complete,
       pinnedCommits: pins.commits,
       snapshot
     };
@@ -549,6 +553,9 @@ export class DataSource {
         date: commits[i].date,
         message: commits[i].message,
         refs: [],
+        ...(inputs.uncertainStashes === null || inputs.uncertainStashes?.has(commits[i].hash)
+          ? { fileHistoryIneligible: true as const }
+          : {}),
         stash: null
       });
     }
@@ -622,6 +629,7 @@ export class DataSource {
       extraStarts.length === 0 &&
       next &&
       refData.snapshot !== null &&
+      inputs.supplementalRowsComplete &&
       stashes.length === 0 &&
       worktrees.detached.length === 0 &&
       Object.keys(worktrees.branches).length > 0 &&
@@ -655,6 +663,12 @@ export class DataSource {
       authorsAvailable: authorList !== null,
       load: {
         ...(!statusAvailable ? { workingTreeStatusUnavailable: true as const } : {}),
+        ...(fileRowEvidence.kind === "unavailable"
+          ? {
+              supplementalRowsComplete:
+                inputs.supplementalRowsComplete && closing?.supplementalRowsComplete !== false
+            }
+          : {}),
         ...(!completeLog ? { logIncomplete: true as const } : {}),
         commits: commitNodes,
         history,
@@ -902,8 +916,31 @@ export class DataSource {
     );
   }
 
-  public isGitRepository(path: string, signal?: AbortSignal) {
-    return this.spawnGit<boolean>(["rev-parse", "--git-dir"], path, () => true, false, signal);
+  public isGitRepository(repo: string, signal?: AbortSignal): Promise<boolean>;
+  public isGitRepository(
+    repo: string,
+    signal: undefined,
+    verifyAbsence: true
+  ): Promise<boolean | null>;
+  public async isGitRepository(repo: string, signal?: AbortSignal, verifyAbsence = false) {
+    const result = await this.spawnGitProcess(["rev-parse", "--git-dir"], repo, signal);
+    if (result.kind === "exit" && result.code === 0) return true;
+    if (!verifyAbsence) return false;
+    const gitReportsAbsent =
+      result.kind === "exit" &&
+      result.code === 128 &&
+      result.stderr.startsWith("fatal: not a git repository (or any");
+    try {
+      if (gitReportsAbsent) {
+        // Git can report absence when the repository metadata exists but is unreadable.
+        await lstat(path.join(repo, ".git"));
+        return null;
+      }
+      return (await stat(repo)).isDirectory() ? null : false;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? false : null;
+    }
   }
 
   public async getRepositoryStateWatchPaths(repo: string): Promise<string[]> {
@@ -2450,7 +2487,7 @@ export class DataSource {
     repo: string,
     checked: true,
     signal?: AbortSignal
-  ): Promise<{ stashes: GitStash[]; complete: boolean }>;
+  ): Promise<{ stashes: GitStash[]; complete: boolean; tip?: string }>;
   private async getStashes(repo: string, checked = false, signal?: AbortSignal) {
     const ref = "refs/stash";
     const [log, listing] = await Promise.all([
@@ -2538,7 +2575,7 @@ export class DataSource {
         complete: isQuietNegative(exact) && (log.kind === "error" || log.stdout === "")
       };
     }
-    if (!complete || tip !== stashes[0]?.hash) return { stashes, complete: false };
+    if (!complete || tip !== stashes[0]?.hash) return { stashes, complete: false, tip };
     // A reflog that stops on a whole-record boundary can still omit older stash IDs.
     const count = await this.runGitQuery(
       ["rev-list", "--walk-reflogs", "--count", ref, "--"],
@@ -2546,15 +2583,43 @@ export class DataSource {
       signal
     );
     if (count.kind !== "ok" || count.stdout !== `${stashes.length}\n`)
-      return { stashes, complete: false };
-    return { stashes, complete: await this.verifyStashReflog(repo, stashes, signal) };
+      return { stashes, complete: false, tip };
+    return {
+      stashes,
+      tip,
+      complete: await this.verifyStashReflog(
+        repo,
+        stashes.map((stash) => stash.hash),
+        signal
+      )
+    };
   }
 
-  private async verifyStashReflog(
-    repo: string,
-    stashes: readonly GitStash[],
-    signal?: AbortSignal
-  ) {
+  private async readStashMembership(repo: string, tip: string | undefined, signal?: AbortSignal) {
+    if (!tip) return null;
+    const read = await this.runGitQuery(
+      ["rev-list", "--walk-reflogs", "refs/stash", "--"],
+      repo,
+      signal
+    );
+    if (read.kind !== "ok") return null;
+    const hashes = read.stdout.split("\n");
+    if (
+      hashes.pop() !== "" ||
+      hashes[0] !== tip ||
+      !hashes.every((hash) => FULL_OBJECT_ID.test(hash))
+    )
+      return null;
+    const count = await this.runGitQuery(
+      ["rev-list", "--walk-reflogs", "--count", "refs/stash", "--"],
+      repo,
+      signal
+    );
+    if (count.kind !== "ok" || count.stdout !== `${hashes.length}\n`) return null;
+    return (await this.verifyStashReflog(repo, hashes, signal)) ? new Set(hashes) : null;
+  }
+
+  private async verifyStashReflog(repo: string, hashes: readonly string[], signal?: AbortSignal) {
     const location = await this.runGitQuery(
       ["rev-parse", "--git-path", "logs/refs/stash"],
       repo,
@@ -2569,9 +2634,9 @@ export class DataSource {
         signal
       });
       const records = raw.split("\n");
-      if (records.pop() !== "" || records.length !== stashes.length) return false;
+      if (records.pop() !== "" || records.length !== hashes.length) return false;
       return records.every((line, i) => {
-        const hash = stashes[stashes.length - 1 - i].hash;
+        const hash = hashes[hashes.length - 1 - i];
         return (
           FULL_OBJECT_ID.test(line.slice(0, hash.length)) &&
           line.startsWith(` ${hash} `, hash.length)

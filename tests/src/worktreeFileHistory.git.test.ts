@@ -27,7 +27,7 @@ vi.mock("../../src/config", () => ({
 }));
 import { DataSource } from "../../src/dataSource";
 import { GitHistorySearch } from "../../src/gitHistorySearch";
-import type { FileGraphQuery, ProbeInput } from "../../src/types";
+import { type FileGraphQuery, isWorktreeHistoryMatch, type ProbeInput } from "../../src/types";
 
 function git(dir: string, ...args: string[]) {
   return execFileSync("git", args, {
@@ -519,6 +519,54 @@ describe("checked graph candidates", () => {
     if (load.history.kind !== "verified") throw new Error("Expected verified ordinary history");
     return { prefix: load.history, appliedRows: load.fileRowEvidence };
   }
+  // Case: TC-436
+  it("preserves stash membership on branch aliases when the display reflog fails", async () => {
+    await put("target", "base");
+    const baseHash = commit(repo);
+    await put("target", "modified");
+    git(repo, "stash", "push");
+    const tip = git(repo, "rev-parse", "refs/stash");
+    git(repo, "checkout", "-qb", "alias", tip);
+    const history = await ds.getFileHistory(repo, tip, "target", fresh(), "worktree");
+    const matches = new Set(history!.map((entry) => entry.hash));
+    expect(matches.has(tip)).toBe(true);
+    intercept((args) => (args[0] === "reflog" ? failed : undefined));
+    const read = await graph(base(), 10);
+    expect(read.fileRowEvidence.kind).toBe("unavailable");
+    expect(read.commits.find((row) => row.hash === tip)).toMatchObject({
+      fileHistoryIneligible: true
+    });
+    expect(read.commits.find((row) => isWorktreeHistoryMatch(row, matches))?.hash).toBe(baseHash);
+  });
+
+  // Case: TC-436
+  it.skipIf(process.platform === "win32")(
+    "keeps ordinary rows complete with a symlinked mailmap",
+    async () => {
+      await put("target", "content");
+      await put("names", "Bob <bob@example.org>\n");
+      await symlink("names", pathOf(".mailmap"));
+      const tip = commit(repo);
+      const load = await graph(base(), 10);
+      expect(load.commits.find((row) => isWorktreeHistoryMatch(row, new Set([tip])))?.hash).toBe(
+        tip
+      );
+      expect(load).toMatchObject({
+        supplementalRowsComplete: true,
+        fileRowEvidence: { kind: "unavailable" }
+      });
+    }
+  );
+
+  // Case: TC-436
+  it("distinguishes removal from a failed repository check", async () => {
+    expect(await ds.isGitRepository(repo, undefined, true)).toBe(true);
+    expect(await ds.isGitRepository(root, undefined, true)).toBe(false);
+    expect(await ds.isGitRepository(join(root, "removed"), undefined, true)).toBe(false);
+    intercept(() => failed);
+    expect(await ds.isGitRepository(repo, undefined, true)).toBeNull();
+  });
+
   // Case: TC-425
   it("keeps all known commits at the largest supported graph depth", async () => {
     const hashes = commits(3);

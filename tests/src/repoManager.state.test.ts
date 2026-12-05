@@ -262,9 +262,9 @@ describe("RepoManager repository state management", () => {
       dataSource.isGitRepository
         .mockResolvedValueOnce(true)
         .mockResolvedValueOnce(false)
-        .mockResolvedValueOnce(true);
+        .mockResolvedValueOnce(null);
 
-      // Given: Exactly one registered repo no longer exists as a git repository
+      // Given: One repo is present, another was removed and the third could not be checked
       // When: checkReposExist is executed
       const result = await manager.checkReposExist();
 

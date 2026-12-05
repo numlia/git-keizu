@@ -170,10 +170,12 @@ export class RepoManager {
   }
   public async checkReposExist(): Promise<boolean> {
     const repoPaths = Object.keys(this.repos);
-    const results = await evalPromises(repoPaths, 3, (p) => this.dataSource.isGitRepository(p));
+    const results = await evalPromises(repoPaths, 3, (p) =>
+      this.dataSource.isGitRepository(p, undefined, true)
+    );
     let changes = false;
     for (let i = 0; i < repoPaths.length; i++) {
-      if (!results[i]) {
+      if (results[i] === false) {
         this.removeRepo(repoPaths[i]);
         changes = true;
       }
