@@ -43,7 +43,9 @@ export class RepoFileWatcher {
 
     this.watchRoots = watchRoots.map((watchRoot) => getPathFromStr(path.normalize(watchRoot)));
     this.fsWatchers = this.watchRoots.map((watchRoot) => {
-      const fsWatcher = vscode.workspace.createFileSystemWatcher(`${watchRoot}/**`);
+      const fsWatcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(vscode.Uri.file(watchRoot), "**")
+      );
       fsWatcher.onDidCreate((uri) => this.refresh(uri));
       fsWatcher.onDidChange((uri) => this.refresh(uri));
       fsWatcher.onDidDelete((uri) => this.refresh(uri));

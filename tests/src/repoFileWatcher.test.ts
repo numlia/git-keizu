@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("vscode", () => ({
+  RelativePattern: class {
+    constructor(
+      public baseUri: { fsPath: string },
+      public pattern: string
+    ) {}
+  },
+  Uri: { file: (fsPath: string) => ({ fsPath }) },
   workspace: {
     createFileSystemWatcher: vi.fn()
   }
@@ -14,6 +21,8 @@ vi.mock("../../src/utils", () => ({
 import * as vscode from "vscode";
 
 import { RepoFileWatcher } from "../../src/repoFileWatcher";
+
+const pattern = (fsPath: string) => ({ baseUri: { fsPath }, pattern: "**" });
 
 const mockedCreateFSWatcher = vscode.workspace.createFileSystemWatcher as Mock;
 
@@ -116,8 +125,8 @@ describe("RepoFileWatcher repository-state watching", () => {
 
     // Then: createFileSystemWatcher is called once per root and all 3 listeners are registered
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(2);
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(1, `${LINKED_WORKTREE_GIT_DIR}/**`);
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, `${COMMON_GIT_DIR}/**`);
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(1, pattern(LINKED_WORKTREE_GIT_DIR));
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, pattern(COMMON_GIT_DIR));
     for (const mockWatcher of mockWatchers) {
       expect(mockWatcher.onDidCreate).toHaveBeenCalledTimes(1);
       expect(mockWatcher.onDidChange).toHaveBeenCalledTimes(1);
@@ -145,8 +154,8 @@ describe("RepoFileWatcher repository-state watching", () => {
     // Then: The original watcher is disposed and the new roots are registered
     expect(firstWatcher.dispose).toHaveBeenCalledTimes(1);
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(3);
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, `${LINKED_WORKTREE_GIT_DIR}/**`);
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(3, `${COMMON_GIT_DIR}/**`);
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, pattern(LINKED_WORKTREE_GIT_DIR));
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(3, pattern(COMMON_GIT_DIR));
   });
 
   it("disposes every active watcher when stop() is called (TC-034)", () => {
@@ -344,7 +353,7 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
     rfWatcher.start(watchRoots);
 
     return {
-      globArgs: mockedCreateFSWatcher.mock.calls.map((call) => call[0] as string)
+      globArgs: mockedCreateFSWatcher.mock.calls.map(([glob]) => glob.baseUri.fsPath)
     };
   }
 
@@ -360,7 +369,7 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
 
     // Then: createFileSystemWatcher is called once with a forward-slash glob and no backslash
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(1);
-    expect(mockedCreateFSWatcher).toHaveBeenCalledWith("C:/repo/.git/**");
+    expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern("C:/repo/.git"));
     expect(globArgs[0]).not.toContain("\\");
   });
 
@@ -372,7 +381,7 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
 
     // Then: The glob separators are unchanged
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(1);
-    expect(mockedCreateFSWatcher).toHaveBeenCalledWith("/path/to/repo/.git/**");
+    expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern("/path/to/repo/.git"));
   });
 
   it("collapses a redundant ./ segment via path.normalize (TC-048)", () => {
@@ -383,7 +392,7 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
 
     // Then: The "/./" segment is collapsed in the glob
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(1);
-    expect(mockedCreateFSWatcher).toHaveBeenCalledWith("/path/to/repo/.git/**");
+    expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern("/path/to/repo/.git"));
   });
 
   it("creates no watcher for an empty roots array (TC-049)", () => {
@@ -402,9 +411,9 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
     // When: start() normalizes the empty root
     startWithRoots([""]);
 
-    // Then: path.normalize("") yields "." and the glob becomes "./**"
+    // Then: path.normalize("") yields "." and the glob becomes pattern(".")
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(1);
-    expect(mockedCreateFSWatcher).toHaveBeenCalledWith("./**");
+    expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern("."));
   });
 
   it("normalizes each root independently for mixed-separator multi-roots (TC-052)", () => {
@@ -415,8 +424,8 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
 
     // Then: Each glob is normalized to forward slashes with no backslash
     expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(2);
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(1, "C:/a/.git/**");
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, "/b/.git/**");
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(1, pattern("C:/a/.git"));
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, pattern("/b/.git"));
     expect(globArgs[0]).not.toContain("\\");
     expect(globArgs[1]).not.toContain("\\");
   });
