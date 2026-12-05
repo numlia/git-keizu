@@ -153,12 +153,12 @@
 **Signature**: `checkReposExist(): Promise<boolean>`
 **Target path**: `src/repoManager.ts:164-175`
 
-| Case ID | Input / Precondition                                 | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                               | Notes                     |
-| ------- | ---------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------- |
-| TC-035  | 3 entries in repos, isGitRepository true for all     | Normal - standard                                                          | Nothing removed, sendRepos not called, returns false                          | L168 false branch for all |
-| TC-036  | 3 entries in repos, isGitRepository false for only 1 | Normal - standard                                                          | That 1 entry is removed by removeRepo, sendRepos is called once, returns true | L168-173                  |
-| TC-037  | 3 entries in repos, isGitRepository false for all    | Validation - rejected precondition                                         | All 3 removed, sendRepos is called once, returns true                         | No repository exists      |
-| TC-038  | repos is empty                                       | Boundary - empty                                                           | Nothing removed, sendRepos not called, returns false                          | The loop does not run     |
+| Case ID | Input / Precondition                                                                             | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                           | Notes                     |
+| ------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------- |
+| TC-035  | 3 entries in repos, isGitRepository true for all                                                 | Normal - standard                                                          | Nothing removed, sendRepos not called, returns false                                      | L168 false branch for all |
+| TC-036  | Three registered repositories. Git confirms one, reports one missing and cannot check the third. | Normal - standard                                                          | Remove the confirmed missing repository, retain both others, notify once and return true. | L168-173                  |
+| TC-037  | 3 entries in repos, isGitRepository false for all                                                | Validation - rejected precondition                                         | All 3 removed, sendRepos is called once, returns true                                     | No repository exists      |
+| TC-038  | repos is empty                                                                                   | Boundary - empty                                                           | Nothing removed, sendRepos not called, returns false                                      | The loop does not run     |
 
 ## S10: removeReposNotInWorkspace
 
