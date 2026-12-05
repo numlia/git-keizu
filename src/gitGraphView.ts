@@ -1316,18 +1316,9 @@ export class GitKeizuView {
     )
       return;
     this.selection = msg;
-    const owner = msg.worktreeOwner;
-    const ownsSelection = () =>
-      !owner ||
-      (owner.viewId === msg.viewId &&
-        owner.repo === msg.repo &&
-        ((GitKeizuView.launch?.key && sameEntryKey(owner, GitKeizuView.launch.key)) ||
-          (this.activeWorktree && sameEntryKey(owner, this.activeWorktree.key))));
+    // Once the webview selects a repository, its graph and watcher outlive the lookup.
     const current = () =>
-      this.selection === msg &&
-      this.viewId === msg.viewId &&
-      this.panel.visible &&
-      (!GitKeizuView.launch?.key || GitKeizuView.launch.key.repo === msg.repo);
+      this.selection === msg && this.viewId === msg.viewId && this.panel.visible;
     const data = await this.dataSource.getBranches(msg.repo, msg.showRemoteBranches);
     if (!current()) return;
     const isRepo = !data.error || (await this.dataSource.isGitRepository(msg.repo));
@@ -1341,14 +1332,13 @@ export class GitKeizuView {
       ...(data.error ? { error: true as const } : {}),
       isRepo
     });
-    if (!ownsSelection()) return;
     if (this.currentRepo !== msg.repo) {
       this.currentRepo = msg.repo;
       this.extensionState.setLastActiveRepo(msg.repo);
     }
     if (this.watchedRepo === msg.repo) return;
     const roots = await this.dataSource.getRepositoryStateWatchPaths(msg.repo);
-    if (!current() || !ownsSelection()) return;
+    if (!current()) return;
     this.repoFileWatcher.start(roots);
     this.watchedRepo = msg.repo;
   }

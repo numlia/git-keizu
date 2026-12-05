@@ -2152,9 +2152,6 @@ class GitKeizuView {
     sendMessage({
       command: "loadBranches",
       viewId: viewState.viewId,
-      ...(this.pendingWorktree?.key.repo === this.currentRepo
-        ? { worktreeOwner: this.pendingWorktree.key }
-        : {}),
       selectionGeneration: this.selectionGeneration,
       requestId,
       repo: this.currentRepo!,

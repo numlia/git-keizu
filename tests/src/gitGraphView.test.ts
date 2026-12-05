@@ -1825,6 +1825,44 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       expect(mocks.repoFileWatcherStart).toHaveBeenCalledExactlyOnceWith([`${SCM_REPO}/.git`]);
     });
     // Case: TC-445
+    it.each([
+      ["branches", false],
+      ["watcher", false],
+      ["branches", true],
+      ["watcher", true]
+    ] as const)(
+      "keeps the displayed repository saved and watched after interruption during %s, switch back %s",
+      async (phase, switchBack) => {
+        await show(deps);
+        const viewId = await ready();
+        await select(viewId, SIBLING_REPO, 1);
+        const key = await bound();
+        const hold = createDeferred();
+        if (phase === "branches")
+          data.getBranches.mockImplementationOnce(async () => {
+            await hold.promise;
+            return { branches: ["main"], head: "main", error: false };
+          });
+        else
+          data.getRepositoryStateWatchPaths.mockImplementationOnce(async () => {
+            await hold.promise;
+            return [`${SCM_REPO}/.git`];
+          });
+        const loading = select(viewId, SCM_REPO, 2);
+        if (phase === "watcher")
+          await vi.waitFor(() =>
+            expect(data.getRepositoryStateWatchPaths).toHaveBeenCalledWith(SCM_REPO)
+          );
+        await send("worktreeHistoryViewAction", { ...key, action: "interrupt" });
+        if (switchBack) await select(viewId, SIBLING_REPO, 3);
+        hold.resolve();
+        await loading;
+        const displayed = switchBack ? SIBLING_REPO : SCM_REPO;
+        expect(deps.mockExtensionState.getLastActiveRepo()).toBe(displayed);
+        expect(mocks.repoFileWatcherStart).toHaveBeenLastCalledWith([`${displayed}/.git`]);
+      }
+    );
+    // Case: TC-445
     it("gates restored manual and retained watcher writes by owner", async () => {
       await show(deps);
       const viewId = await ready(),

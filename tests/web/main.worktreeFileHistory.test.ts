@@ -857,6 +857,21 @@ describe("returning from a temporary file history graph", () => {
     );
   });
   // Case: TC-851
+  it("continues the selected repository graph when Escape cancels the file lookup", () => {
+    const key = begin({ target: other });
+    expect(last("loadBranches").repo).toBe(other);
+    expect(last("loadBranches")).not.toHaveProperty("worktreeOwner");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(last("worktreeHistoryViewAction")).toMatchObject({
+      invocationId: key.invocationId,
+      action: "interrupt"
+    });
+    branches();
+    graph([row("selected-repo")]);
+    expect(mountedHashes()).toEqual(["selected-repo"]);
+    expect(state().currentRepo).toBe(other);
+  });
+  // Case: TC-851
   it("finishes loading the new repository when its branch listing fails", () => {
     const key = begin({ target: other });
     const req = last("loadBranches");

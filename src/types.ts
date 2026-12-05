@@ -529,7 +529,6 @@ export interface ResponseLoadBranchCleanup {
 export interface RequestLoadBranches {
   command: "loadBranches";
   viewId: string;
-  worktreeOwner?: EntryKey;
   selectionGeneration: number;
   requestId: string;
   repo: string;
