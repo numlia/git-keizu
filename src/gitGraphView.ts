@@ -103,7 +103,6 @@ interface WorktreeLaunch {
   releaseFocus?: () => void;
   id: string;
   controller: AbortController;
-  closeCount: number;
   phase:
     | "resolving"
     | "opening"
@@ -201,9 +200,8 @@ export class GitKeizuView {
   // registration checks resolve, and the most recently pressed repository must end up selected
   // regardless of which check finishes first.
   private static lastOpen: Promise<void> = Promise.resolve();
-  // Bumped whenever a panel is closed so that an open still waiting on its registration or on
-  // an earlier open does not recreate a tab the user closed in the meantime.
-  private static panelCloseCount = 0;
+  // Closing the panel or starting a file-menu command supersedes older queued SCM opens.
+  private static openGeneration = 0;
   private static launch?: WorktreeLaunch;
 
   private readonly panel: vscode.WebviewPanel;
@@ -249,16 +247,15 @@ export class GitKeizuView {
     savedDiffs: SavedDiffFileSystem
   ): Promise<void> {
     GitKeizuView.revokeLaunch();
+    GitKeizuView.invalidateOpenQueue();
     const launch: WorktreeLaunch = {
       id: crypto.randomUUID(),
       controller: new AbortController(),
       serial: 0,
-      closeCount: GitKeizuView.panelCloseCount,
       phase: "resolving"
     };
     GitKeizuView.launch = launch;
-    const owner = () =>
-      GitKeizuView.launch === launch && launch.closeCount === GitKeizuView.panelCloseCount;
+    const owner = () => GitKeizuView.launch === launch;
     GitKeizuView.currentPanel?.armLaunch(launch);
     const initialEditor = vscode.window.activeTextEditor;
     const tabs = vscode.window.tabGroups;
@@ -329,8 +326,6 @@ export class GitKeizuView {
         fail({ kind: "error" });
         return;
       }
-      await GitKeizuView.lastOpen;
-      if (!owner()) return;
       // From here the active tab/editor transition belongs to our synchronous reveal.
       launch.phase = "opening";
       launch.file = result.file;
@@ -621,6 +616,11 @@ export class GitKeizuView {
     return currentOpen;
   }
 
+  private static invalidateOpenQueue(): void {
+    GitKeizuView.openGeneration++;
+    GitKeizuView.lastOpen = Promise.resolve();
+  }
+
   // The queue link must cover the predecessor as well as this open: an open that fails
   // registration never waits for its predecessor itself, and a later open must not skip that
   // predecessor because of it. The failure is already delivered to the caller of that open.
@@ -649,7 +649,7 @@ export class GitKeizuView {
     const column = vscode.window.activeTextEditor
       ? vscode.window.activeTextEditor.viewColumn
       : undefined;
-    const panelCloseCountAtStart = GitKeizuView.panelCloseCount;
+    const generation = GitKeizuView.openGeneration;
 
     if (rootUri !== undefined) {
       extensionState.setLastActiveRepo(getPathFromUri(rootUri));
@@ -660,16 +660,14 @@ export class GitKeizuView {
       await previousOpen;
     }
 
-    // A panel was closed while this call was waiting: drop the open rather than reopening a tab
-    // the user closed on purpose.
-    if (GitKeizuView.panelCloseCount !== panelCloseCountAtStart) {
+    if (generation !== GitKeizuView.openGeneration) {
       return;
     }
 
     if (GitKeizuView.currentPanel) {
       GitKeizuView.currentPanel.panel.reveal(column);
       if (rootUri !== undefined) {
-        GitKeizuView.currentPanel.selectRepoFromUri(rootUri, repoManager);
+        await GitKeizuView.currentPanel.selectRepoFromUri(rootUri, repoManager, generation);
       }
       return;
     }
@@ -1459,20 +1457,25 @@ export class GitKeizuView {
     });
   }
 
-  private async selectRepoFromUri(rootUri: vscode.Uri, repoManager: RepoManager) {
+  private async selectRepoFromUri(
+    rootUri: vscode.Uri,
+    repoManager: RepoManager,
+    generation: number
+  ) {
     const repoPath = getPathFromUri(rootUri);
     const repos = repoManager.getRepos();
     if (!(repoPath in repos)) {
       await repoManager.registerRepoFromUri(rootUri);
     }
-    this.sendMessage({ command: "selectRepo", repo: repoPath });
+    if (generation === GitKeizuView.openGeneration && GitKeizuView.currentPanel === this)
+      this.sendMessage({ command: "selectRepo", repo: repoPath });
   }
 
   public dispose() {
     GitKeizuView.revokeLaunch();
     this.invalidateSearchView();
     GitKeizuView.currentPanel = undefined;
-    GitKeizuView.panelCloseCount += 1;
+    GitKeizuView.invalidateOpenQueue();
     this.panel.dispose();
     this.avatarManager.deregisterView();
     this.repoFileWatcher.stop();

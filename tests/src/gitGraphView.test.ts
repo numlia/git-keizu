@@ -1800,6 +1800,37 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       });
     }
     // Case: TC-444
+    it.each(["registration", "second registration"])(
+      "keeps a newer file entry when an older SCM open completes its %s",
+      async (phase) => {
+        mocks.getRepos.mockReturnValue({ [SCM_REPO]: REPO_STATE });
+        await show(deps);
+        const viewId = await ready();
+        const hold = createDeferred();
+        if (phase === "second registration")
+          mockRegisterRepoFromUri.mockResolvedValueOnce(undefined);
+        mockRegisterRepoFromUri.mockImplementationOnce(() => hold.promise);
+        const oldOpen = show(deps, vscode.Uri.file(SIBLING_REPO));
+        await vi.waitFor(() =>
+          expect(mockRegisterRepoFromUri).toHaveBeenCalledTimes(phase === "registration" ? 1 : 2)
+        );
+        await read();
+        const key = last("beginWorktreeHistory");
+        expect(key.repo).toBe(SCM_REPO);
+        await select(viewId, SCM_REPO, 1);
+        await send("worktreeHistoryApplied", key);
+        const reveals = mocks.reveal.mock.calls.length;
+        hold.resolve();
+        await oldOpen;
+        expect(events("beginWorktreeHistory")).toHaveLength(1);
+        expect(data.getFileHistory).toHaveBeenCalledTimes(1);
+        expect(mocks.reveal).toHaveBeenCalledTimes(reveals);
+        expect(events("selectRepo")).toEqual([]);
+        expect(deps.mockExtensionState.getLastActiveRepo()).toBe(SCM_REPO);
+        expect(mocks.repoFileWatcherStart).toHaveBeenLastCalledWith([`${SCM_REPO}/.git`]);
+      }
+    );
+    // Case: TC-444
     it("rejects stale branch saves and watcher starts across A B A", async () => {
       await show(deps);
       const viewId = await ready(),
