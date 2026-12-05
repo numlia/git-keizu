@@ -15,7 +15,7 @@
 > Signature: `initialLoadCommits(): number`, `loadMoreCommits(): number`
 > Target Path: `src/config.ts`
 
-Verifies that `normalizeCommitLoadCount(value, defaultValue)` corrects 0, negative values and non-finite values to an integer of at least 1.
+Verifies that `normalizeCommitLoadCount(value, defaultValue)` returns a positive safe integer. Finite fractions are rounded down, zero and negatives become one, and non-finite inputs use the configured default.
 
 | Case ID | Input / Precondition         | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result | Notes                              |
 | ------- | ---------------------------- | -------------------------------------------------------------------------- | --------------- | ---------------------------------- |
