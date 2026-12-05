@@ -2,12 +2,12 @@
 
 > Source: `web/main.ts`
 > Storage Mode: sharded
-> Generated: 2026-11-28T01:45:36Z
+> Generated: 2026-12-05T11:30:46Z
 > Language: TypeScript
 > Test Framework: Vitest
-> Total Shards: 20
-> Total Sections: 71
-> Total Cases: 505
+> Total Shards: 21
+> Total Sections: 74
+> Total Cases: 528
 
 ## Shards
 
@@ -28,6 +28,7 @@
 | 08-request-queue-01.md          | request-queue          | 3        | 21    | 2026-09-29   |
 | 09-branch-cleanup-01.md         | branch-cleanup         | 2        | 12    | 2026-10-27   |
 | 10-file-history-01.md           | file-history           | 3        | 34    | 2026-09-28   |
+| 10-file-history-02.md           | file-history           | 3        | 23    | 2026-12-05   |
 | 11-state-persistence-01.md      | state-persistence      | 1        | 3     | 2026-09-12   |
 | 12-path-highlight-01.md         | path-highlight         | 1        | 15    | 2026-10-03   |
 | 13-keyboard-accessibility-01.md | keyboard-accessibility | 4        | 55    | 2026-10-07   |
@@ -72,6 +73,7 @@
 | Feature 061-06 (light-spec-plan)                                     | 01-rendering-03.md                                               |
 | Feature 061-07 (saved working-tree comparisons)                      | 03-compare-find-01.md                                            |
 | Feature 062-01 (PR #114 follow-up)                                   | 05-state-response-02.md, 09-branch-cleanup-01.md                 |
+| Feature 063-01 (worktree file history)                               | 10-file-history-02.md                                            |
 | フェーズ2 修正 M12 (author-dropdown-merge-options)                   | 05-state-response-02.md                                          |
 | フェーズ2 修正 M12 (author-dropdown-unconditional-rebuild)           | 05-state-response-02.md                                          |
 | フェーズ3 修正 L15 (avatar-raw-email-compare)                        | 05-state-response-02.md                                          |

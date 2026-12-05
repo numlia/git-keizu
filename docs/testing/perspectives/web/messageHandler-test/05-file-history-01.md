@@ -47,3 +47,24 @@ The contract that the `fileHistory` case passes the whole response to `gitKeizu.
 - Normal: TC-082, TC-083
 
 **Failure/normal ratio (smoke detector)**: 2 normal cases (TC-082, TC-083), 1 failure case (TC-084). Because the difference is 1, the inventory was re-derived; in this section with a single delegation branch, the failure sources are limited to processing, interpreting first and exceptions on malformed data, and all validation is assigned to the controller owner.
+
+## S25: Worktree history message dispatch
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): void`
+> Target Path: `web/messageHandler.ts` (Worktree history message dispatch)
+> Test File: `tests/web/messageHandler.test.ts`
+
+Deliver each wire event once. Verify the corresponding bound view method receives that same message exactly once and all other methods remain idle.
+
+| Case ID | Input / Precondition                                                               | Perspective                     | Expected Result                                                | Test method                                                 |
+| ------- | ---------------------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
+| TC-098  | Deliver armWorktreeHistory carrying the view and invocation IDs.                   | Normal - preflight notification | Only the arm handler receives the original message.            | `dispatches armWorktreeHistory`                             |
+| TC-099  | Deliver beginWorktreeHistory carrying the captured file and key.                   | Normal - target delivery        | Only the entry handler receives the original message.          | `dispatches beginWorktreeHistory`                           |
+| TC-100  | Deliver worktreeHistoryEntries with null, [], and a populated list.                | Boundary - entries payload      | Each payload reaches the entries handler intact.               | `dispatches worktreeHistoryEntries without folding results` |
+| TC-101  | Deliver worktreeHistoryProbe carrying the owned serial and typed result.           | Normal - probe reply            | Only the probe handler receives that serial and result intact. | `dispatches worktreeHistoryProbe`                           |
+| TC-102  | Deliver worktreeHistoryGraph carrying the owned serial and staged load or failure. | Normal - staged graph           | Only the graph handler receives the original message.          | `dispatches worktreeHistoryGraph`                           |
+| TC-103  | Deliver revokeWorktreeHistory while another history is active.                     | Normal - token revocation       | Only the revocation handler receives the original key.         | `dispatches revokeWorktreeHistory`                          |

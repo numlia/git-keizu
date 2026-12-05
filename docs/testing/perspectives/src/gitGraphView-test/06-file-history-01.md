@@ -58,3 +58,46 @@ Perspectives for the routing where only requests for registered repositories pas
 - Normal: TC-180 to TC-184
 
 **Failure/normal ratio (smoke detector)**: 5 normal cases, 7 failure cases. This section covers one routing case, its failure sources are limited to the repo filter and the requestId check, and they are all listed in the table above. No cases are added or removed just to adjust the ratio.
+
+## S48: Own resource resolution and graph delivery
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `GitKeizuView worktree history command and respondToMessage`
+> Target Path: `src/gitGraphView.ts` (Own resource resolution and graph delivery)
+> Test File: `tests/src/gitGraphView.test.ts`
+
+W1/W2/W3/W8. Defer resource resolution, registration, panel readiness and graph application independently. Observe notifications, panel creation/reveal, Git calls, last active repo and watcher roots.
+
+| Case ID | Input / Precondition                                                                                                                                | Perspective                                | Expected Result                                                                                                                                        | Test method                                                      |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| TC-436  | Delay A, start B on an identical relative path in another worktree, then resolve or reject A.                                                       | Validation - superseded preflight          | Only B may register, open, notify or begin a walk. A's signal is aborted.                                                                              | `supersedes the older invocation before it can open or notify`   |
+| TC-437  | Repeat the same file, or launch an invalid gesture before the first lookup resolves.                                                                | Validation - new identity at handler entry | Each invocation owns a fresh identity before validation. An invalid B cancels A despite opening no graph.                                              | `assigns a fresh owner even to duplicate and invalid launches`   |
+| TC-438  | Resolve absence, unborn, unsupported, changed, error and ineligible fixtures without an existing panel.                                             | Normal - pre-panel outcomes                | The current invocation gets the appropriate localized outcome; absence names the path and HEAD for all absence causes. No repository or panel changes. | `reports pre-panel outcomes without opening a graph`             |
+| TC-439  | Resolve the nested or linked worktree root, delay registration, then supersede or return a registry with no exact key.                              | Validation - exact registration            | Only a current exact root can open. A colliding normalized path cannot reveal the registered neighbor.                                                 | `checks the exact registered root after registration completes`  |
+| TC-440  | Create a panel with a different saved repo; send ready, duplicate ready, wrong applied and duplicate target applied in either initialization order. | Normal - ready and applied handshake       | Only the live document receives the entry. The saved repo never starts its walk; the target starts one walk with the captured OID and path.            | `waits for the target applied graph before walking exactly once` |
+| TC-441  | Start in a visible or hidden retained target panel.                                                                                                 | Normal - retained readiness                | Reuse the live panel and its ready document, reveal only within the current gesture and deliver a single entry.                                        | `reuses ready retained panels without duplicate walks`           |
+| TC-442  | Move focus to another editor, tab or window while registration is pending; separately send a manual interrupt after arming.                         | Validation - launch context lost           | No delayed reveal, walk or error steals focus. A matching interrupt cancels only its armed invocation.                                                 | `cancels a delayed reveal after the launch context changes`      |
+| TC-443  | Close while preflight is unbound, or dispose and recreate HTML after begin or a historical details request.                                         | Validation - document lifetime             | No old open, entries, error or legacy history reply reaches the replacement document, even with the same repo and path.                                | `invalidates pending and bound work on close or recreation`      |
+
+## S49: Guard branch watcher effects and proof lifetime
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `GitKeizuView.respondToMessage and panel disposal`
+> Target Path: `src/gitGraphView.ts` (Guard branch watcher effects and proof lifetime)
+> Test File: `tests/src/gitGraphView.test.ts`
+
+W2/W3/W4/W8. Resolve deferred reads in reverse order while observing both persisted and externally installed state.
+
+| Case ID | Input / Precondition                                                                                                | Perspective                        | Expected Result                                                                                                            | Test method                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| TC-444  | Select A, then B, then A again with different request identities; resolve old branch and watcher-root reads last.   | Validation - selection identity    | Only the current A response updates rows, saved repo and watcher roots. Same path on the first A does not grant ownership. | `rejects stale branch saves and watcher starts across A B A` |
+| TC-445  | Run the same interleaving across restored, manual and command selection or a retained-panel watcher restart.        | Validation - selection source      | Last active repo and final watched root agree with the active target and document.                                         | `gates restored manual and retained watcher writes by owner` |
+| TC-446  | Probe or apply with a different view, invocation, root, origin, serial or proof, or unapproved supplementary start. | Validation - proof ownership       | No stale read is applied and no unowned start reaches Git. The valid request receives only its own result.                 | `binds probes and graph proofs to the captured entry`        |
+| TC-447  | Supersede a running scan, interrupt pending B while A is active, then send late results, errors, finish or leave.   | Validation - late operations       | B's cancelled reader closes and only its pending token is revoked. A's working starts persist until A's own leave.         | `releases only the matching pending proof or active starts`  |
+| TC-448  | Finish successfully twice, deliberately close the panel, then send a late applied signal.                           | Boundary - completion and disposal | Success is observed once; pending proofs/controllers close on disposal and no walk restarts.                               | `closes outstanding work and ignores duplicate completion`   |

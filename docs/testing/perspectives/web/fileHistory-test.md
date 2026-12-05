@@ -383,3 +383,25 @@ Perspectives for implementation plan R4.2, R4.6 and Task 10. The search, snapsho
 - jsdom substitutes for TC-646 / TC-647 (Task 10 handoff): Enter on a native `button` is left to the default click, so the test checks that keydown has `defaultPrevented === false` and substitutes `click()` for the run (0 extra movement on keyup). The real Enter → 1 click is in the manual check list at the top of `web/main-test/13-keyboard-accessibility-01.md`
 - The main side (prev/next buttons in the history bar do not open details, the Escape sequence, arrow priority) is `web/main-test/13-keyboard-accessibility-01.md` S71 TC-676 to TC-682
 - Execution result (2026-10-07): 6 pass
+
+## S13: Worktree cursor and historical return behavior
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `FileHistoryController.activateWorktree(file, entries, selectedHash): boolean; navigate; handleResponse; exit`
+> Target Path: `web/fileHistory.ts` (Worktree cursor and historical return behavior)
+> Test File: `tests/web/fileHistory.test.ts`
+
+W3/W5/W6. Drive the same controller used by the graph. Check visible hashes, cursor, historical filename, bar and details callbacks after each action.
+
+| Case ID | Input / Precondition                                                                                                  | Perspective                       | Expected Result                                                                                                                                                        | Test method                                                           |
+| ------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| TC-651  | Supply entries while the captured origin is unrelated, hidden or unloaded.                                            | Normal - independent cursor       | The first requested eligible displayed hash becomes the active cursor and only that file is active.                                                                    | `activates a worktree match without a loaded origin`                  |
+| TC-652  | Supply a nonmember or stash-marked destination while file A is active.                                                | Validation - missing eligible row | Activation returns false and A retains its path and cursor.                                                                                                            | `preserves the current file when the proposed cursor is ineligible`   |
+| TC-653  | Render or append eligible pinned and ordinary hits interspersed with stash and uncommitted matches.                   | Normal - loaded membership        | Counts, highlight, historical paths and cursor use only eligible rows in graph order, even while the origin remains absent.                                            | `recomputes eligible loaded history after pagination`                 |
+| TC-654  | Navigate across a rename and unrelated row with Down and Up; use bar buttons with details closed.                     | Normal - navigation modes         | Keys open the destination with its historical path; bar buttons keep details closed. At either end movement stops without loading.                                     | `follows historical names and stops at loaded endpoints`              |
+| TC-655  | Invoke ordinary history on a deletion, a missing/unloaded anchor or a qualifying merge missing the first-parent path. | Normal - historical compatibility | The deletion selects its anchor and excludes later commits. Missing/unloaded anchors follow the existing rejection path. Merge details retain their first-parent note. | `preserves anchored deletion and qualifying merge behavior`           |
+| TC-656  | Request anchored B from a temporary-only detail in A and deliver success, null, empty or a missing anchor.            | Normal - replace only on success  | Success selects B at the supplied anchor. Each failure keeps A's path, bar and cursor.                                                                                 | `replaces active history only after an accepted anchored response`    |
+| TC-657  | Exit A while anchored B is pending, then deliver B; repeat success and failure outside a temporary graph.             | Validation - file-level return    | The late response cannot reactivate B; normal successful replacements restore their own per-file snapshot on exit and failed replacements keep A.                      | `cancels pending replacements and preserves ordinary per-file return` |

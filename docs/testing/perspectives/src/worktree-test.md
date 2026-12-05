@@ -91,3 +91,21 @@ Changes the return value from `WorktreeMap` to `WorktreeCollection` (`branches` 
 - Type: TC-019
 
 **Failure/normal ratio (smoke detector)**: 6 normal cases (TC-012, TC-013, TC-014, TC-016, TC-021, TC-022), 11 failure cases (TC-015, TC-017 to TC-020, TC-023 to TC-028). The ratio is 1.83, which is not close (within 1), so re-deriving the inventory was judged unnecessary.
+
+## S3: Completeness of worktree porcelain records
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `parseWorktreeList(stdout: string) and checked worktree-list parsing`
+> Target Path: `src/worktree.ts` (Completeness of worktree porcelain records)
+> Test File: `tests/src/worktree.test.ts`
+
+A checked probe must distinguish a verified empty detached set from records the ordinary renderer can skip.
+
+| Case ID | Input / Precondition                                                                                   | Perspective                    | Expected Result                                                                         | Test method                                                         |
+| ------- | ------------------------------------------------------------------------------------------------------ | ------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| TC-029  | Parse successful complete porcelain records for an attached main worktree and a bare repository.       | Boundary - empty detached set  | The detached set is empty and the checked listing is complete.                          | `recognizes a complete listing without detached tips`               |
+| TC-030  | Parse complete records including two detached worktrees with different full HEADs.                     | Normal - complete detached set | Both identities and full HEADs survive checked parsing.                                 | `retains every complete detached worktree identity`                 |
+| TC-031  | Truncate a detached record, omit its HEAD or supply an invalid HEAD alongside a valid attached record. | Type - partial listing         | Checked parsing reports incomplete. Ordinary parsing still supplies the valid worktree. | `flags dropped malformed records without losing ordinary worktrees` |

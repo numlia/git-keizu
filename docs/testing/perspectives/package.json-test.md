@@ -263,3 +263,21 @@ The generated outputs are `out/extension.js`, `out/web.min.js` and `git-keizu-0.
 #### Why no fixed-value Vitest tests are added
 
 The Advisory Database, the npm registry and main CI are external states that change over time, and for frozen install, audit, build, package and VSIX contents the command acceptance itself is the contract. A fixed-value Vitest test would either wrongly treat external failures as success or only recheck the same constants as the implementation, so none is added; verification uses `curl -f`, `jq -e`, pnpm commands, scoped diffs and post-merge CI evidence. Therefore `// Case:`, Given / When / Then and exception / mock assertions do not apply.
+
+## S4: Editor and Explorer menu contributions
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `contributes.commands / contributes.menus`
+> Target Path: `package.json` (Editor and Explorer menu contributions)
+> Test File: `tests/src/extension.test.ts`
+
+In the Extension Development Host, right-click a tracked editor document and an Explorer file, then inspect a folder, a virtual document and the Command Palette.
+
+| Case ID | Input / Precondition                                                                                               | Perspective                          | Expected Result                                                                                                                      | Test method                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| TC-044  | Inspect editor/context and explorer/context with file, remote-host, virtual-document and folder resource contexts. | Normal - native menu placement       | Each file menu exposes only its source-specific command for a supported resource. Folders in Explorer and virtual resources omit it. | `exposes file history in the two eligible file menus`        |
+| TC-045  | Resolve both command titles through package.nls.json and package.nls.ja.json.                                      | Normal - shared title                | Both IDs resolve to “Show File History in Git Keizu” and “Git Keizu でファイル履歴を表示” in their respective locales.               | `localizes both adapters with the shared file history title` |
+| TC-046  | Inspect the palette and SCM graph contribution.                                                                    | Normal - graph command compatibility | Neither file menu adapter appears in the palette. The existing graph command remains available from SCM and the palette.             | `keeps file menu adapters out of the graph command palette`  |
