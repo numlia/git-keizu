@@ -112,6 +112,14 @@ export class WorktreeReveal {
     } else this.failure = result.kind;
   }
 
+  public get terminalFailure(): Failure | undefined {
+    return this.failure;
+  }
+
+  public get awaitingVerification(): boolean {
+    return this.phase === "probing" || this.phase === "applying";
+  }
+
   public accept(): void {
     if (this.phase === "confirming") this.phase = "found";
   }

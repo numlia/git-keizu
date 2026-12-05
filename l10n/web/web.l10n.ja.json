@@ -119,6 +119,7 @@
   "fileHistory.noResults": "このファイルの履歴が見つかりません",
   "fileHistory.empty": "「{0}」の履歴にコミットが見つかりませんでした。",
   "fileHistory.lookupFailed": "「{0}」の履歴を読み込めませんでした。",
+  "fileHistory.restoreFailed": "グラフを再読み込みできませんでした。更新してもう一度お試しください。",
   "fileHistory.graphChanged": "「{0}」の履歴を検索中にグラフが変わりました。「ファイル履歴を表示」をもう一度実行してください。",
   "fileHistory.noDisplayableMatch": "「{0}」の履歴には、このグラフに表示できるコミットがありません。",
   "fileHistory.reveal.filters": "現在の絞り込みでは「{0}」の履歴が表示されません。一時的にすべてのブランチ、タグ、リモート、作者を表示しますか？",

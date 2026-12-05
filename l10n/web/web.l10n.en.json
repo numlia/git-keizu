@@ -111,6 +111,7 @@
   "dropdown.cancel": "Cancel",
   "dropdown.selected": "{0} selected",
   "fileHistory.loading": "Loading file history ...",
+  "fileHistory.restoreFailed": "Could not reload the graph. Refresh to try again.",
   "fileHistory.position": "{0} of {1}",
   "fileHistory.previous": "Previous match",
   "fileHistory.next": "Next match",

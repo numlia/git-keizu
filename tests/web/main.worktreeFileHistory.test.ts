@@ -719,10 +719,8 @@ describe("returning from a temporary file history graph", () => {
     refresh(rows(count), meta);
     const n = posts("commitDetails").length;
     exit();
-    if (count !== 1) {
-      branches();
-      graph(rows(count), meta);
-    }
+    branches();
+    graph(rows(count), meta);
     expect(state().expandedCommit?.hash).toBe("*");
     expect(
       posts("commitDetails")
@@ -772,6 +770,75 @@ describe("returning from a temporary file history graph", () => {
     expect(elem("statusNotice").textContent).toBe(
       messages["fileHistory.lookupFailed"].replace("{0}", filename)
     );
+  });
+  // Case: TC-851
+  it.each(["probe", "page", "late probe"])(
+    "rejects changed %s evidence before selecting a newly loaded match",
+    (source) => {
+      const key = begin();
+      walk(key, entries("winner"));
+      elem("loadMoreCommitsBtn").click();
+      if (source === "probe") probeReply(key, { kind: "changed" });
+      graph(
+        [...baseRows, row("winner")],
+        source === "page" ? { fileRowEvidence: { kind: "changed" } } : {}
+      );
+      if (source === "late probe") {
+        expect(finish(key)).toEqual([]);
+        probeReply(key, { kind: "changed" });
+      }
+      expect(finish(key)).toEqual(["cancelled"]);
+      expect(cursor()).toBeUndefined();
+      expect(elem("statusNotice").textContent).toBe(
+        messages["fileHistory.graphChanged"].replace("{0}", filename)
+      );
+    }
+  );
+  // Case: TC-851
+  it("keeps the active file and cursor when a replacement refresh cannot read the log", async () => {
+    const a = begin();
+    walk(a, entries("base"));
+    const b = begin({ filePath: "another.txt", refresh: true });
+    branches();
+    graph([], {
+      logIncomplete: true,
+      history: { kind: "unavailable" },
+      fileRowEvidence: { kind: "unavailable" }
+    });
+    await Promise.resolve();
+    expect(finish(b)).toEqual(["cancelled"]);
+    expect(cursor()).toBe("base");
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(elem("statusNotice").textContent).toBe(
+      messages["fileHistory.lookupFailed"].replace("{0}", "another.txt")
+    );
+  });
+  // Case: TC-851
+  it("finishes loading the new repository when its branch listing fails", () => {
+    const key = begin({ target: other });
+    const req = last("loadBranches");
+    dispatch({ ...req, branches: [], head: null, error: true, isRepo: true });
+    expect(last("loadCommits").repo).toBe(other);
+    graph([row("other-tip")]);
+    expect(finish(key)).toEqual(["cancelled"]);
+    expect(elem("loadingHeader")).toBeNull();
+    expect(mountedHashes()).toEqual(["other-tip"]);
+    expect(elem("statusNotice").textContent).toBe(
+      messages["fileHistory.lookupFailed"].replace("{0}", filename)
+    );
+  });
+  // Case: TC-858
+  it("reads the base on exit even without a watcher refresh before restoring a comparison", () => {
+    compare();
+    const key = begin();
+    walk(key, entries("base"));
+    const reads = posts("loadBranches").length;
+    exit();
+    expect(posts("loadBranches")).toHaveLength(reads + 1);
+    expect(mountedHashes()).toEqual([]);
+    restore([row("new-tip")]);
+    expect(mountedHashes()).toEqual(["new-tip"]);
+    expect(elem("commitDetails")).toBeNull();
   });
   // Case: TC-853
   it("paginates the active union and restores with two escapes", () => {
@@ -936,7 +1003,7 @@ describe("returning from a temporary file history graph", () => {
   it("completes cleanup before Find and rejects a stale repository restore", () => {
     fullTemp();
     elem("searchBtn").click();
-    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(elem("loadingHeader")).not.toBeNull();
     const oldRequest = last("loadBranches");
     dispatch({ command: "selectRepo", repo: other });
     branches();

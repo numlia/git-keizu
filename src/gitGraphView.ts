@@ -553,7 +553,11 @@ export class GitKeizuView {
     signal: AbortSignal
   ): Promise<Extract<WorktreeHistoryEvent, { command: "worktreeHistoryGraph" }>["result"]> {
     try {
-      const branches = await this.dataSource.getBranches(query.repo, query.showRemoteBranches);
+      const branches = await this.dataSource.getBranches(
+        query.repo,
+        query.showRemoteBranches,
+        signal
+      );
       if (signal.aborted) return { kind: "cancelled" };
       if (branches.error) return { kind: "error" };
       if (query.branches.some((branch) => !branches.branches.includes(branch)))

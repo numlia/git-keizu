@@ -370,7 +370,7 @@ export class DataSource {
     this.gitCommitDetailsFormat = `${commitDetailsFields.join(gitLogSeparator)}%n%B`;
   }
 
-  public getBranches(repo: string, showRemoteBranches: boolean) {
+  public getBranches(repo: string, showRemoteBranches: boolean, signal?: AbortSignal) {
     return this.spawnGit<{ branches: string[]; head: string | null; error: boolean }>(
       ["branch", ...(showRemoteBranches ? ["-a"] : [])],
       repo,
@@ -395,7 +395,8 @@ export class DataSource {
         }
         return branchData;
       },
-      { branches: [], head: null, error: true }
+      { branches: [], head: null, error: true },
+      signal
     );
   }
 
@@ -645,6 +646,7 @@ export class DataSource {
       statusAvailable,
       authorsAvailable: authorList !== null,
       load: {
+        ...(!completeLog ? { logIncomplete: true as const } : {}),
         commits: commitNodes,
         history,
         fileRowEvidence,

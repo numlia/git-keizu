@@ -1870,6 +1870,35 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       expect(events("fileHistory")).toHaveLength(0);
     });
     // Case: TC-446
+    it("cancels the branch listing during an accepted reveal", async () => {
+      const key = await bound();
+      await send("worktreeHistoryApplied", key);
+      await send("probeWorktreeHistory", { ...key, serial: 1, input: probeInput });
+      const started = createDeferred();
+      data.getBranches.mockImplementationOnce(
+        (_repo, _remote, signal: AbortSignal) =>
+          new Promise((resolve) => {
+            signal.addEventListener(
+              "abort",
+              () => resolve({ branches: [], head: null, error: true }),
+              { once: true }
+            );
+            started.resolve();
+          })
+      );
+      const stage = send("applyWorktreeHistory", {
+        ...key,
+        serial: 2,
+        proofId: "proof",
+        depth: 300
+      });
+      await started.promise;
+      await send("worktreeHistoryViewAction", { ...key, action: "interrupt" });
+      await stage;
+      expect(data.materializeFileHistory).not.toHaveBeenCalled();
+      expect(events("worktreeHistoryGraph")).toHaveLength(0);
+    });
+    // Case: TC-446
     it("stages at the depth of an ordinary page loaded during the probe", async () => {
       const key = await bound();
       await send("worktreeHistoryApplied", key);

@@ -374,10 +374,12 @@ describe("resolving and traversing the committed file", () => {
     await put("README");
     const tip = commit(repo);
     expect(git(repo, "log", "-1", "--format=%H", tip, "--", "f")).toBe(latest);
-    expect(await ds.getFileHistory(repo, tip, "f", fresh())).toContainEqual(
+    expect(await ds.getFileHistory(repo, tip, "f", fresh(), "worktree")).toContainEqual(
       expect.objectContaining({ hash: merge, isMerge: true })
     );
-    expect((await ds.getFileHistory(repo, latest, "f"))?.map((e) => e.hash)).not.toContain(merge);
+    expect(
+      (await ds.getFileHistory(repo, latest, "f", fresh(), "worktree"))?.map((e) => e.hash)
+    ).not.toContain(merge);
   });
   // Case: TC-422
   it("distinguishes an empty walk from a failed walk", async () => {
@@ -409,7 +411,7 @@ describe("resolving and traversing the committed file", () => {
     git(repo, "mv", "old", "new");
     const head = commit(repo);
     const merged = await createMergeBirth();
-    for (const stop of ["--show-toplevel", "old", "--merges", "--parents"]) {
+    for (const stop of ["branch", "--show-toplevel", "old", "--merges", "--parents"]) {
       const controller = new AbortController();
       let paused: ReturnType<(typeof ds)["spawnGitChild"]> | undefined;
       const reads = children((args) => {
@@ -419,7 +421,9 @@ describe("resolving and traversing the committed file", () => {
           return paused;
         }
       });
-      if (stop === "--show-toplevel")
+      if (stop === "branch")
+        expect((await ds.getBranches(repo, true, controller.signal)).error).toBe(true);
+      else if (stop === "--show-toplevel")
         expect(await resolveFile("new", controller.signal)).toEqual({ kind: "error" });
       else
         expect(
@@ -550,6 +554,20 @@ describe("checked graph candidates", () => {
         position: 2
       });
     }
+  });
+  // Case: TC-436
+  it("distinguishes a failed ordinary log from a verified empty author filter", async () => {
+    commit(repo);
+    const noMatches = await graph({ ...base(), authors: ["missing author"] }, 1);
+    expect(noMatches.commits).toEqual([]);
+    expect(noMatches.logIncomplete).toBeUndefined();
+    intercept((args) =>
+      args[0] === "log" && args.some((arg) => arg.startsWith("--max-count=")) ? failed : undefined
+    );
+    expect(await graph(base(), 1)).toMatchObject({
+      logIncomplete: true,
+      history: { kind: "unavailable" }
+    });
   });
   // Case: TC-436
   it("rejects a staged graph when its working-tree status read fails", async () => {
@@ -711,7 +729,7 @@ describe("checked graph candidates", () => {
       ] as const) {
         let listings = 0;
         const fault = intercept((args) => {
-          if (args[0] === "worktree" && ++listings === 2) {
+          if (args[0] === "worktree" && args.includes("-z") && ++listings === 2) {
             switch (change) {
               case "ref":
                 git(repo, "tag", `after-window-${i}`);
