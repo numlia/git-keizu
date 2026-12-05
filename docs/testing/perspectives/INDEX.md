@@ -1,10 +1,10 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-05T21:43:48+09:00
+> Auto-generated: 2026-12-05T21:56:47+09:00
 > Total sources: 62
 > Total physical files: 112
-> Total sections: 670
-> Total cases: 4029
+> Total sections: 672
+> Total cases: 4038
 
 ## Source File -> Perspectives (Forward Lookup)
 
@@ -25,23 +25,23 @@
 | `src/config.ts` | single-file | `archive/src/config-test/2026-05-17-pre-sharding-config-test.md` | 1 | 14 | 79 | 2026-05-02 |
 | `src/config.ts` | sharded | `src/config-test/INDEX.md` | 5 | 20 | 101 | 2026-10-27 |
 | `src/dataSource.ts` | single-file | `archive/src/dataSource-test/2026-05-02-pre-sharding-dataSource-test.md` | 1 | 25 | 149 | 2026-04-04 |
-| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 54 | 384 | 2026-12-05 |
+| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 54 | 385 | 2026-12-05 |
 | `src/diffDocProvider.ts` | single-file | `src/diffDocProvider-test.md` | 1 | 7 | 33 | 2026-07-04 |
 | `src/extension.ts` | single-file | `src/extension-test.md` | 1 | 9 | 40 | 2026-12-05 |
 | `src/extensionState.ts` | single-file | `src/extensionState-test.md` | 1 | 14 | 42 | 2026-07-04 |
 | `src/fileHistory.ts` | single-file | `src/fileHistory-test.md` | 1 | 10 | 88 | 2026-12-05 |
 | `src/gitExecutable.ts` | single-file | `src/gitExecutable-test.md` | 1 | 1 | 6 | 2026-07-19 |
 | `src/gitGraphView.ts` | single-file | `archive/src/gitGraphView-test/2026-05-02-pre-sharding-gitGraphView-test.md` | 1 | 17 | 60 | 2026-03-20 |
-| `src/gitGraphView.ts` | sharded | `src/gitGraphView-test/INDEX.md` | 11 | 42 | 209 | 2026-12-05 |
+| `src/gitGraphView.ts` | sharded | `src/gitGraphView-test/INDEX.md` | 11 | 42 | 211 | 2026-12-05 |
 | `src/i18n.ts` | single-file | `src/i18n-test.md` | 1 | 2 | 11 | 2026-08-25 |
-| `src/refValidation.ts` | single-file | `src/refValidation-test.md` | 1 | 1 | 19 | 2026-08-03 |
+| `src/refValidation.ts` | single-file | `src/refValidation-test.md` | 1 | 2 | 20 | 2026-12-05 |
 | `src/repoFileWatcher.ts` | single-file | `src/repoFileWatcher-test.md` | 1 | 10 | 74 | 2026-08-08 |
-| `src/repoManager.ts` | single-file | `src/repoManager-test.md` | 1 | 19 | 108 | 2026-07-19 |
+| `src/repoManager.ts` | single-file | `src/repoManager-test.md` | 1 | 20 | 110 | 2026-12-05 |
 | `src/savedDiffFileSystem.ts` | single-file | `src/savedDiffFileSystem-test.md` | 1 | 1 | 7 | 2026-11-28 |
 | `src/statusBarItem.ts` | single-file | `src/statusBarItem-test.md` | 1 | 3 | 13 | 2026-03-22 |
 | `src/types.ts` | single-file | `src/types-test.md` | 1 | 9 | 97 | 2026-12-05 |
 | `src/utils.ts` | single-file | `src/utils-test.md` | 1 | 6 | 26 | 2026-08-08 |
-| `src/worktree.ts` | single-file | `src/worktree-test.md` | 1 | 2 | 20 | 2026-12-05 |
+| `src/worktree.ts` | single-file | `src/worktree-test.md` | 1 | 2 | 21 | 2026-12-05 |
 | `src/worktreePath.ts` | single-file | `src/worktreePath-test.md` | 1 | 3 | 34 | 2026-10-27 |
 | `web/branchCleanupPanel.ts` | single-file | `web/branchCleanupPanel-test.md` | 1 | 7 | 53 | 2026-10-27 |
 | `web/branchLabels.ts` | single-file | `web/branchLabels-test.md` | 1 | 1 | 17 | 2026-03-21 |
@@ -59,7 +59,7 @@
 | `web/i18n.ts` | single-file | `web/i18n-test.md` | 1 | 3 | 11 | 2026-10-03 |
 | `web/keyboardNavigation.ts` | single-file | `web/keyboardNavigation-test.md` | 1 | 4 | 54 | 2026-10-07 |
 | `web/main.ts` | single-file | `archive/web/main-test/2026-03-22-pre-sharding-main-test.md` | 1 | 35 | 201 | 2026-03-12 |
-| `web/main.ts` | sharded | `web/main-test/INDEX.md` | 21 | 74 | 528 | 2026-12-05 |
+| `web/main.ts` | sharded | `web/main-test/INDEX.md` | 21 | 74 | 530 | 2026-12-05 |
 | `web/messageHandler.ts` | single-file | `archive/web/messageHandler-test/2026-08-06-pre-sharding-messageHandler-test.md` | 1 | 12 | 41 | 2026-08-04 |
 | `web/messageHandler.ts` | sharded | `web/messageHandler-test/INDEX.md` | 5 | 21 | 82 | 2026-12-05 |
 | `web/pathHighlight.ts` | single-file | `web/pathHighlight-test.md` | 1 | 3 | 21 | 2026-10-03 |
@@ -161,7 +161,7 @@
 | Feature 061-06 (light-spec-plan) | `web/main-test/INDEX.md`, `web/refOverflow-test.md` |
 | Feature 061-07 (saved working-tree comparisons) | `src/gitGraphView-test/INDEX.md`, `src/savedDiffFileSystem-test.md`, `web/main-test/INDEX.md` |
 | Feature 062-01 (PR #114 follow-up) | `src/config-test/INDEX.md`, `src/extension-test.md`, `src/gitGraphView-test/INDEX.md`, `src/worktreePath-test.md`, `web/branchCleanupPanel-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/refMenu-test/INDEX.md` |
-| Feature 063-01 (worktree file history) | `package.json-test.md`, `src/dataSource-test/INDEX.md`, `src/extension-test.md`, `src/fileHistory-test.md`, `src/gitGraphView-test/INDEX.md`, `src/types-test.md`, `src/worktree-test.md`, `web/fileHistory-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/worktreeHistorySession-test.md` |
+| Feature 063-01 (worktree file history) | `package.json-test.md`, `src/dataSource-test/INDEX.md`, `src/extension-test.md`, `src/fileHistory-test.md`, `src/gitGraphView-test/INDEX.md`, `src/refValidation-test.md`, `src/repoManager-test.md`, `src/types-test.md`, `src/worktree-test.md`, `web/fileHistory-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/worktreeHistorySession-test.md` |
 | K2 demo-repository-config (light-spec-plan) | `scripts/readme-media/make-demo-repo-test.md` |
 | light-spec-plan notes/features/042/spec.md | `src/avatarManager-test.md` |
 | notes/features/044/memo-対応プラン.md | `web/dialogs-test.md` |

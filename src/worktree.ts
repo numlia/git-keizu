@@ -1,4 +1,4 @@
-import { isValidRefName } from "./refValidation";
+import { isSafeGitRefArgument } from "./refValidation";
 import type { DetachedWorktreeInfo, WorktreeCollection, WorktreeMap } from "./types";
 import { isValidCommitHash } from "./utils";
 
@@ -31,7 +31,7 @@ export function parseCheckedWorktreeList(stdout: string): {
   const entries = stdout.split("\n\n");
 
   for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i].trim();
+    const entry = entries[i];
     if (entry === "") continue;
 
     const lines = entry.split("\n");
@@ -51,7 +51,8 @@ export function parseCheckedWorktreeList(stdout: string): {
       } else if (line.startsWith(BRANCH_FIELD_PREFIX)) {
         if (branch !== null) complete = false;
         const fullRef = line.substring(BRANCH_FIELD_PREFIX.length);
-        if (!fullRef.startsWith(REFS_HEADS_PREFIX) || !isValidRefName(fullRef)) complete = false;
+        if (!fullRef.startsWith(REFS_HEADS_PREFIX) || !isSafeGitRefArgument(fullRef))
+          complete = false;
         branch = fullRef.startsWith(REFS_HEADS_PREFIX)
           ? fullRef.substring(REFS_HEADS_PREFIX.length)
           : fullRef;

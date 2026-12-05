@@ -502,6 +502,38 @@ describe("checked graph candidates", () => {
     if (load.history.kind !== "verified") throw new Error("Expected verified ordinary history");
     return { prefix: load.history, appliedRows: load.fileRowEvidence };
   }
+  // Case: TC-440
+  it("captures and probes a linked branch with Unicode whitespace", async () => {
+    const name = "release\u30002026\u00a0";
+    const file = "target.ts";
+    const linked = join(root, "release");
+    await put(file, "base");
+    const baseHash = commit(repo);
+    git(repo, "worktree", "add", "-qb", name, linked);
+    await writeFile(join(linked, file), "release");
+    const change = commit(linked);
+    commit(linked, "unrelated tip");
+    expect(await ds.resolveWorktreeFile(join(linked, file), fresh())).toEqual(
+      origin(linked, file, git(linked, "rev-parse", "HEAD"), `refs/heads/${name}`)
+    );
+    const main = { ...base(), branches: ["main"] };
+    const ordinary = await graph(main);
+    expect(ordinary.fileRowEvidence.kind).toBe("verified");
+    expect(ordinary.commits.map((row) => row.hash)).toEqual([baseHash]);
+    expect(ordinary.worktrees.branches[name]).toEqual({
+      path: linked.split(sep).join("/"),
+      isMain: false
+    });
+    const selected = { ...base(), branches: [name] };
+    expect((await ds.getBranches(repo, true)).branches).toContain(name);
+    const load = await graph(selected, 1);
+    const signal = fresh();
+    const found = await probe([change], selected, signal, 1, checked(load));
+    expect(found).toMatchObject({ kind: "found", query: selected, hash: change, position: 2 });
+    if (found.kind !== "found") throw new Error("Expected an older match on the selected branch");
+    const staged = await ds.materializeFileHistory(found.proofId, 2, signal);
+    expect(staged.kind === "ready" && staged.load.commits[1].hash).toBe(change);
+  });
   // Case: TC-424
   it("prefers an older match retained by the current filter", async () => {
     const older = commit(repo);

@@ -529,7 +529,11 @@ class GitKeizuView {
     pending.lostFocus = true;
     if (this.dismissWorktreeConfirmation) this.stopWorktreeReveal("cancelled");
   };
-  private readonly worktreeFocusListener = (event: FocusEvent) => {
+  private readonly worktreeFocusListener = (event: Event) => {
+    if (event.target instanceof Element && event.target.closest(FIND_WIDGET_ACTIVE_SELECTOR)) {
+      if (this.armedWorktree || this.pendingWorktree) this.interruptWorktreeHistory();
+      return;
+    }
     if (!this.pendingWorktree || this.inWorktreeHistoryFocusScope()) return;
     // The confirmation itself takes focus synchronously during showConfirmationDialog.
     if (
@@ -749,6 +753,7 @@ class GitKeizuView {
     document.addEventListener("keydown", this.keydownListener);
     window.addEventListener("blur", this.worktreeBlurListener);
     document.addEventListener("focusin", this.worktreeFocusListener, true);
+    document.getElementById("findInput")?.addEventListener("input", this.worktreeFocusListener);
     this.observeWindowSizeChanges();
     this.observeWebviewStyleChanges();
     this.observeWebviewScroll();
@@ -1530,7 +1535,11 @@ class GitKeizuView {
       const winner = this.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
       if (winner) {
         if (
-          !this.installWorktreeDestination(winner.hash, false, this.canFocusWorktreeDestination())
+          !this.installWorktreeDestination(
+            winner.hash,
+            false,
+            this.canFocusWorktreeDestination(true)
+          )
         )
           this.stopWorktreeReveal("error");
         return;
@@ -1658,10 +1667,10 @@ class GitKeizuView {
       );
   }
 
-  private canFocusWorktreeDestination(): boolean {
+  private canFocusWorktreeDestination(replacingFind = false): boolean {
     const pending = this.pendingWorktree;
     return (
-      this.inWorktreeHistoryFocusScope() &&
+      this.inWorktreeHistoryFocusScope(replacingFind) &&
       !pending?.lostFocus &&
       (document.hasFocus() || pending?.focusGraph === true)
     );
@@ -1677,6 +1686,7 @@ class GitKeizuView {
     if (!this.fileHistory.activateWorktree(pending.file, pending.entries, hash)) return false;
     const row = this.findRowByHash(hash);
     if (!row) return false;
+    this.findWidget.close();
     this.setRowTarget(hash);
     if (focusList) row.focus({ preventScroll: true });
     this.worktreeSession.select(pending.key, temporary);
@@ -1707,7 +1717,7 @@ class GitKeizuView {
     const winner = load.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
     if (!winner) return false;
     const previous = this.captureWorktreeView();
-    const focusList = this.canFocusWorktreeDestination();
+    const focusList = this.canFocusWorktreeDestination(true);
     this.closeCommitDetails(false);
     this.setWorktreeControls(query, depth, branches);
     this.applyHistory(query, depth, load.history ?? { kind: "unavailable" }, load.fileRowEvidence);
@@ -1734,12 +1744,14 @@ class GitKeizuView {
     return false;
   }
 
-  private inWorktreeHistoryFocusScope(): boolean {
+  private inWorktreeHistoryFocusScope(replacingFind = false): boolean {
     const active = document.activeElement;
     return (
       !isDialogActive() &&
       !isContextMenuActive() &&
-      (this.isListScopeTarget(active) || this.resolveFocusedRow(active) !== null)
+      (this.isListScopeTarget(active) ||
+        this.resolveFocusedRow(active) !== null ||
+        (replacingFind && !!active?.closest(FIND_WIDGET_ACTIVE_SELECTOR)))
     );
   }
 
@@ -2313,9 +2325,20 @@ class GitKeizuView {
     const base = this.worktreeSession.projection;
     vscode.setState(
       base && base.state.currentRepo === this.currentRepo
-        ? { ...base.state, gitRepos: this.gitRepos, avatars: this.avatars }
+        ? this.savedWorktreeBase(base)
         : this.currentViewState()
     );
+  }
+
+  private savedWorktreeBase(base: WorktreeViewSnapshot): WebViewState {
+    return {
+      ...base.state,
+      gitRepos: this.gitRepos,
+      avatars: this.avatars,
+      findWidgetState: this.findWidget.isVisible()
+        ? base.state.findWidgetState
+        : this.findWidget.getState()
+    };
   }
 
   /* CDV Height Helpers */
@@ -3636,11 +3659,12 @@ class GitKeizuView {
     if (this.findWidget.history.owner || this.searchDetails)
       this.findWidget.endHistorySearch("idle");
     this.dropWorktreeView();
-    if (base) vscode.setState({ ...base.state, gitRepos: this.gitRepos, avatars: this.avatars });
+    if (base) vscode.setState(this.savedWorktreeBase(base));
     this.viewportResizeObserver?.disconnect();
     document.removeEventListener("keydown", this.keydownListener);
     window.removeEventListener("blur", this.worktreeBlurListener);
     document.removeEventListener("focusin", this.worktreeFocusListener, true);
+    document.getElementById("findInput")?.removeEventListener("input", this.worktreeFocusListener);
     this.disposeFocusContext();
   }
 

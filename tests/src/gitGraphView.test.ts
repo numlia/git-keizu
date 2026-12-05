@@ -111,6 +111,7 @@ vi.mock("vscode", () => ({
   ViewColumn: { One: 1 },
   commands: { executeCommand: mocks.executeCommand },
   workspace: {
+    onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
     onDidChangeConfiguration: vi.fn(
       (handler: (event: { affectsConfiguration: (section: string) => boolean }) => void) => {
         mocks.configChangeHandler.current = handler;
@@ -141,6 +142,7 @@ vi.mock("../../src/config", () => ({
     graphColours: () => ["#0085d9"],
     graphStyle: () => "rounded",
     initialLoadCommits: () => 300,
+    maxDepthOfRepoSearch: () => 1,
     keyboardShortcutFind: () => "f",
     keyboardShortcutRefresh: () => "r",
     keyboardShortcutScrollToHead: () => "h",
@@ -209,8 +211,9 @@ import type { AvatarManager } from "../../src/avatarManager";
 import type { DataSource } from "../../src/dataSource";
 import type { ExtensionState } from "../../src/extensionState";
 import { GitKeizuView } from "../../src/gitGraphView";
-import type { RepoManager } from "../../src/repoManager";
+import { RepoManager } from "../../src/repoManager";
 import type { SavedDiffFileSystem } from "../../src/savedDiffFileSystem";
+import type { StatusBarItem } from "../../src/statusBarItem";
 import { UNCOMMITTED_CHANGES_HASH } from "../../src/types";
 import { windowsDriveDirectories } from "../../src/worktreePath";
 
@@ -1468,7 +1471,10 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       await older;
       await send("worktreeHistoryApplied", key);
       expect(signal.aborted).toBe(true);
-      expect(mockRegisterRepoFromUri).toHaveBeenCalledExactlyOnceWith(vscode.Uri.file(file.repo));
+      expect(mockRegisterRepoFromUri).toHaveBeenCalledExactlyOnceWith(
+        vscode.Uri.file(file.repo),
+        data.resolveWorktreeFile.mock.calls[1][1]
+      );
       expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
       expect(data.getFileHistory).toHaveBeenCalledExactlyOnceWith(
         file.repo,
@@ -1565,6 +1571,115 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       await send("worktreeHistoryApplied", key);
       expect(events("beginWorktreeHistory")).toHaveLength(1);
       expect(data.getFileHistory).toHaveBeenCalledOnce();
+    });
+    // Case: TC-449
+    it("binds a hidden launch after a failed visible preflight", async () => {
+      await show(deps);
+      const viewId = await ready();
+      data.resolveWorktreeFile.mockResolvedValueOnce({ kind: "absent", filePath: file.filePath });
+      await read();
+      const failed = last("armWorktreeHistory");
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      panel.visible = false;
+      mocks.panelViewStateHandler!();
+      await read();
+      expect(events("beginWorktreeHistory")).toEqual([]);
+      panel.visible = true;
+      mocks.panelViewStateHandler!();
+      const key = last("beginWorktreeHistory");
+      expect(key).toMatchObject({ viewId, repo: file.repo, file, refresh: true });
+      expect(key.invocationId).not.toBe(failed.invocationId);
+      const binding = events("armWorktreeHistory").at(-1);
+      expect(binding).toEqual({
+        command: "armWorktreeHistory",
+        viewId,
+        invocationId: key.invocationId
+      });
+      expect(mocks.postMessage.mock.calls.map(([m]) => m).indexOf(binding)).toBeLessThan(
+        mocks.postMessage.mock.calls.map(([m]) => m).indexOf(key)
+      );
+      await send("worktreeHistoryViewAction", { ...failed, action: "interrupt" });
+      await send("worktreeHistoryApplied", key);
+      expect(events("worktreeHistoryEntries")).toHaveLength(1);
+      expect(last("worktreeHistoryEntries")).toMatchObject({
+        invocationId: key.invocationId,
+        entries: rows
+      });
+    });
+
+    async function useRegistry() {
+      const isGitRepository = vi.fn().mockResolvedValue(true),
+        saveRepos = vi.fn(),
+        setNumRepos = vi.fn(),
+        notify = vi.fn();
+      Object.assign(deps.mockDataSource, { isGitRepository });
+      Object.assign(deps.mockExtensionState, { getRepos: () => ({}), saveRepos });
+      const manager = new RepoManager(deps.mockDataSource, deps.mockExtensionState, {
+        setNumRepos
+      } as unknown as StatusBarItem);
+      await vi.waitFor(() => expect(setNumRepos).toHaveBeenCalledWith(0));
+      setNumRepos.mockClear();
+      manager.registerViewCallback(notify);
+      deps.mockRepoManager = manager;
+      return { manager, isGitRepository, saveRepos, setNumRepos, notify };
+    }
+    // @see docs/testing/perspectives/src/repoManager-test.md
+    // Case: TC-450, TC-114
+    it.each(["supersede", "interrupt"])(
+      "discards a superseded registration before publishing repository state",
+      async (action) => {
+        const registry = await useRegistry(),
+          checking = createDeferred();
+        registry.isGitRepository.mockImplementationOnce(async () => {
+          await checking.promise;
+          return true;
+        });
+        data.resolveWorktreeFile.mockResolvedValueOnce({
+          kind: "ok",
+          file: { ...file, repo: SIBLING_REPO }
+        });
+        const first = read(vscode.Uri.file(`${SIBLING_REPO}/x.ts`));
+        await vi.waitFor(() => expect(registry.isGitRepository).toHaveBeenCalledWith(SIBLING_REPO));
+        if (action === "supersede") await read();
+        else await read(null);
+        checking.resolve();
+        await first;
+        if (action === "supersede") {
+          const onlyCurrent = { [file.repo]: REPO_STATE };
+          expect(registry.manager.getRepos()).toEqual(onlyCurrent);
+          expect(registry.notify).toHaveBeenCalledExactlyOnceWith(onlyCurrent, 1);
+          expect(registry.saveRepos).toHaveBeenCalledExactlyOnceWith(onlyCurrent);
+          expect(registry.setNumRepos).toHaveBeenCalledExactlyOnceWith(1);
+        } else {
+          expect(registry.manager.getRepos()).toEqual({});
+          expect(registry.notify).not.toHaveBeenCalled();
+          expect(registry.saveRepos).not.toHaveBeenCalled();
+          expect(registry.setNumRepos).not.toHaveBeenCalled();
+        }
+        registry.manager.dispose();
+      }
+    );
+    // @see docs/testing/perspectives/src/repoManager-test.md
+    // Case: TC-115
+    it("preserves same-root registration state when an earlier check finishes last", async () => {
+      const registry = await useRegistry(),
+        checking = createDeferred(),
+        root = vscode.Uri.file(file.repo);
+      registry.isGitRepository.mockImplementationOnce(async () => {
+        await checking.promise;
+        return true;
+      });
+      const ordinary = registry.manager.registerRepoFromUri(root);
+      await read();
+      const updated = { columnWidths: [35, 75] };
+      registry.manager.setRepoState(file.repo, updated);
+      checking.resolve();
+      await ordinary;
+      expect(registry.manager.getRepos()).toEqual({ [file.repo]: updated });
+      expect(registry.saveRepos).toHaveBeenCalledTimes(2);
+      expect(registry.setNumRepos).toHaveBeenCalledExactlyOnceWith(1);
+      expect(registry.notify).toHaveBeenCalledOnce();
+      registry.manager.dispose();
     });
     // Case: TC-442
     it("cancels a delayed reveal after the launch context changes", async () => {

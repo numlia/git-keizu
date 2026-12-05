@@ -329,6 +329,19 @@ describe("checked worktree porcelain", () => {
   const hash = "a".repeat(40);
   const attached = `worktree /main\nHEAD ${hash}\nbranch refs/heads/main\n\n`;
   const main = { main: { path: "/main", isMain: true } };
+  // Case: TC-032
+  it("preserves trailing Unicode whitespace in a branch field", () => {
+    const branch = "release\u30002026\u3000";
+    const record = `worktree /linked\nHEAD ${hash}\nbranch refs/heads/${branch}\n\n`;
+    expect(parseCheckedWorktreeList(`${attached}${record}`)).toEqual({
+      complete: true,
+      worktrees: {
+        branches: { ...main, [branch]: { path: "/linked", isMain: false } },
+        detached: []
+      }
+    });
+    expect(parseCheckedWorktreeList(record.replace(branch, "release ")).complete).toBe(false);
+  });
   // Case: TC-029
   it("recognizes a complete listing without detached tips", () => {
     expect(parseCheckedWorktreeList(`${attached}worktree /bare\nbare\n\n`)).toEqual({

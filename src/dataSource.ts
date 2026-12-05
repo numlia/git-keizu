@@ -34,7 +34,7 @@ import {
 } from "./fileHistory";
 import { DEFAULT_GIT_PATH, resolveGitExecutable } from "./gitExecutable";
 import { GitHistorySearch, type SearchRefs } from "./gitHistorySearch";
-import { isSafeRemoteName, isValidRefName } from "./refValidation";
+import { isSafeGitRefArgument, isSafeRemoteName, isValidRefName } from "./refValidation";
 import {
   BranchCleanupAheadBehind,
   BranchCleanupResult,
@@ -1434,7 +1434,7 @@ export class DataSource {
     const result = await this.spawnGitProcess(["symbolic-ref", "--quiet", "HEAD"], repo, signal);
     if (isQuietNegative(result)) return null;
     const ref = successfulGitLine(result);
-    return ref !== null && ref.startsWith(REFS_HEADS_PREFIX) && isValidRefName(ref)
+    return ref !== null && ref.startsWith(REFS_HEADS_PREFIX) && isSafeGitRefArgument(ref)
       ? ref
       : undefined;
   }
@@ -1480,7 +1480,7 @@ export class DataSource {
       head === null ||
       oid === null ||
       (oid !== GIT_INITIAL_HEAD && !FULL_OBJECT_ID.test(oid)) ||
-      (head !== GIT_DETACHED_HEAD && !isValidRefName(`${REFS_HEADS_PREFIX}${head}`))
+      (head !== GIT_DETACHED_HEAD && !isSafeGitRefArgument(`${REFS_HEADS_PREFIX}${head}`))
     )
       return { kind: "error" };
     // A real branch may be named "(detached)", the same spelling used by status.
@@ -1508,7 +1508,7 @@ export class DataSource {
         (listing !== null &&
           listing
             .split("\n")
-            .every((ref) => ref.startsWith(`${branchRef}/`) && isValidRefName(ref)));
+            .every((ref) => ref.startsWith(`${branchRef}/`) && isSafeGitRefArgument(ref)));
       return { kind: absent ? "unborn" : "error" };
     }
     if (oid !== originHash) return { kind: "changed" };
@@ -1759,7 +1759,7 @@ export class DataSource {
     )
       return { kind: "error" };
     if (
-      !query.branches.every(isValidRefName) ||
+      !query.branches.every(isSafeGitRefArgument) ||
       !query.extraStarts.every((hash) => FULL_OBJECT_ID.test(hash))
     ) {
       return { kind: "error" };
@@ -2420,7 +2420,7 @@ export class DataSource {
         rest.length ||
         !FULL_OBJECT_ID.test(hash) ||
         !name ||
-        (name !== ref && !(name.startsWith(`${ref}/`) && isValidRefName(name)))
+        (name !== ref && !(name.startsWith(`${ref}/`) && isSafeGitRefArgument(name)))
       )
         return { stashes, complete: false };
       if (name === ref) {

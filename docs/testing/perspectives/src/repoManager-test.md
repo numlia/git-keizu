@@ -404,3 +404,18 @@ A fix that makes starting a watcher idempotent ("do nothing if an entry for the 
 Numeric and empty boundaries (0 / minimum / maximum / +/-1 / empty / NULL) are out of scope because this section covers the contract of whether a Map entry exists and has no numeric boundary (the meaningful boundaries "unregistered" and "duplicate" are covered by TC-110/TC-111).
 
 **Failure/normal ratio (smoke detector)**: 1 normal case (TC-112), 3 failure cases (TC-110, TC-111, TC-113), ratio 3.0.
+
+## S21: Register a repository from a file history invocation
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `RepoManager.registerRepoFromUri(uri, signal?)`
+> Target Path: `src/repoManager.ts`
+> Test File: `tests/src/gitGraphView.test.ts`
+
+| Case ID | Input / Precondition                                                                                                                                           | Perspective                         | Expected Result                                                                                                                              | Test method                                                                  |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| TC-114  | Git confirms A is a repository after a newer or invalid file history invocation cancels A.                                                                     | Validation - cancelled registration | A's root never reaches the registered or persisted repository list. Only a successful current registration notifies the view and status bar. | `discards a superseded registration before publishing repository state`      |
+| TC-115  | An ordinary URI registration is waiting for Git. A file history invocation registers the same root, then its state changes before the first Git check returns. | Boundary - concurrent same root     | The late completion preserves the newer repository state. There is exactly one new-repository notification.                                  | `preserves same-root registration state when an earlier check finishes last` |

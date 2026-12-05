@@ -181,6 +181,17 @@ function finish(key: EntryKey) {
     .filter((m) => m.invocationId === key.invocationId)
     .map((m) => m.outcome);
 }
+function typeInFind(text: string): void {
+  const input = elem("findInput") as HTMLInputElement;
+  vi.useFakeTimers();
+  try {
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    vi.runOnlyPendingTimers();
+  } finally {
+    vi.useRealTimers();
+  }
+}
 function transfer(depth = 925, options: { branchRef?: string | null; filePath?: string } = {}) {
   const key = begin(options);
   walk(key, entries("winner", "pin", "old-name"));
@@ -275,6 +286,75 @@ beforeEach(async () => {
   graph();
 });
 describe("file menu entry on the displayed graph", () => {
+  // Case: TC-862
+  it.each(["loaded", "staged"])("hands an open Find to %s file history after selection", (mode) => {
+    elem("searchBtn").click();
+    typeInFind("readme");
+    const key = begin({ refresh: true });
+    branches();
+    graph();
+    expect(document.activeElement).toBe(elem("findInput"));
+    if (mode === "loaded") walk(key, entries("base", "old"));
+    else {
+      walk(key, entries("pin", "winner"));
+      found(key, 925);
+      expect(document.querySelector(".findWidget.active")).not.toBeNull();
+      stage(key);
+    }
+    expect(finish(key)).toEqual(["selected"]);
+    expect(document.querySelector(".findWidget.active")).toBeNull();
+    expect(state().findWidgetState?.visible).toBe(false);
+    expect(document.activeElement).toBe(mounted(mode === "loaded" ? "base" : "pin"));
+
+    const press = (key: string) => {
+      for (const type of ["keydown", "keyup"])
+        document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    };
+    press("ArrowDown");
+    const next = mode === "loaded" ? "old" : "winner";
+    expect(cursor()).toBe(next);
+    expect(last("commitDetails").commitHash).toBe(next);
+    press("Escape");
+    expect(elem("commitDetails")).toBeNull();
+    expect(cursor()).toBe(next);
+    press("Escape");
+    expect(cursor()).toBeUndefined();
+  });
+
+  // Case: TC-863
+  it.each(["lookup error", "dismissal", "focus Find", "edit Find", "another input"])(
+    "preserves the newer action or the existing Find on %s",
+    (action) => {
+      elem("searchBtn").click();
+      const input = elem("findInput") as HTMLInputElement;
+      typeInFind("readme");
+      if (action === "focus Find" || action === "dismissal") mounted("base")!.focus();
+      const key = begin();
+      if (action === "another input") {
+        const otherInput = document.createElement("input");
+        document.body.append(otherInput);
+        otherInput.focus();
+        walk(key, entries("old"));
+        expect(finish(key)).toEqual(["selected"]);
+        expect(document.activeElement).toBe(otherInput);
+        expect(document.querySelector(".findWidget.active")).toBeNull();
+        return;
+      }
+      if (action === "focus Find") input.focus();
+      if (action === "edit Find") typeInFind("unrelated");
+      if (action === "dismissal") {
+        walk(key, entries("winner"));
+        found(key, 20001);
+        elem("dialogDismiss").click();
+      } else walk(key, action === "lookup error" ? null : entries("old"));
+      expect(finish(key)).not.toContain("selected");
+      expect(cursor()).toBeUndefined();
+      expect(document.querySelector(".findWidget.active")).not.toBeNull();
+      expect(input.value).toBe(action === "edit Find" ? "unrelated" : "readme");
+      if (action !== "dismissal") expect(document.activeElement).toBe(input);
+    }
+  );
+
   // Case: TC-839
   it("selects and focuses the first offscreen file match through the menu", () => {
     const rows = Array.from({ length: 600 }, (_, i) => row(`c${i}`));
@@ -803,4 +883,50 @@ describe("returning from a temporary file history graph", () => {
     expect(posts("worktreeHistoryApplied")).toHaveLength(applied);
     expect(posts("worktreeHistoryViewAction").filter((m) => m.action === "leave")).toEqual([]);
   });
+});
+
+// @see docs/testing/perspectives/src/gitGraphView-test/06-file-history-01.md
+describe("worktree history binding in a retained document", () => {
+  // Case: TC-449
+  it.each([false, true])(
+    "replays preflight and binding after a hidden launch (interrupted %s)",
+    (interrupted) => {
+      const previous = { viewId, repo, originHash: "obsolete", invocationId: "failed" };
+      const current = { viewId, repo, originHash: "tip", invocationId: "hidden" };
+      const arm = (key: EntryKey) =>
+        dispatch({ command: "armWorktreeHistory", viewId, invocationId: key.invocationId });
+      arm(previous);
+      // Preflight failed with a native notification. The retained document still holds its arm.
+      if (interrupted) {
+        arm(current);
+        mounted("old")!.click();
+        expect(last("worktreeHistoryViewAction")).toMatchObject({
+          invocationId: current.invocationId,
+          action: "interrupt"
+        });
+      }
+      arm(current);
+      dispatch({
+        command: "beginWorktreeHistory",
+        ...current,
+        file: { repo, originHash: current.originHash, branchRef: null, filePath: filename },
+        refresh: true
+      });
+      walk(previous, null);
+      if (interrupted) {
+        walk(current, entries("base"));
+        expect(posts("worktreeHistoryApplied")).toEqual([]);
+        expect(cursor()).toBeUndefined();
+        expect(state().expandedCommit?.hash).toBe("old");
+        return;
+      }
+      branches();
+      graph();
+      expect(last("worktreeHistoryApplied")).toMatchObject(current);
+      walk(current, entries("base"));
+      expect(finish(current)).toEqual(["selected"]);
+      expect(cursor()).toBe("base");
+      expect(elem("statusNotice").textContent).toBe("");
+    }
+  );
 });

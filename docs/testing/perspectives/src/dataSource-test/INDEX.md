@@ -2,12 +2,12 @@
 
 > Source: `src/dataSource.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-05T12:43:37Z
+> Generated: 2026-12-05T12:56:46Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 11
 > Total Sections: 54
-> Total Cases: 384
+> Total Cases: 385
 
 ## Shards
 
@@ -23,7 +23,7 @@
 | 05-git-path-01.md           | git-path           | 1        | 3     | 2026-07-19   |
 | 06-branch-cleanup-01.md     | branch-cleanup     | 1        | 14    | 2026-08-25   |
 | 07-file-history-01.md       | file-history       | 4        | 47    | 2026-10-28   |
-| 07-file-history-02.md       | file-history       | 4        | 31    | 2026-12-05   |
+| 07-file-history-02.md       | file-history       | 4        | 32    | 2026-12-05   |
 
 ## Origin Coverage
 

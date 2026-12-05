@@ -2,12 +2,12 @@
 
 > Source: `src/gitGraphView.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-05T11:30:46Z
+> Generated: 2026-12-05T12:56:46Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 11
 > Total Sections: 42
-> Total Cases: 209
+> Total Cases: 211
 
 ## Shards
 
@@ -21,7 +21,7 @@
 | 03-worktree-actions-01.md            | worktree-actions            | 6        | 36    | 2026-10-27   |
 | 04-context-menu-recent-actions-01.md | context-menu-recent-actions | 2        | 3     | 2026-05-10   |
 | 05-branch-cleanup-01.md              | branch-cleanup              | 1        | 15    | 2026-08-25   |
-| 06-file-history-01.md                | file-history                | 3        | 25    | 2026-12-05   |
+| 06-file-history-01.md                | file-history                | 3        | 27    | 2026-12-05   |
 | 07-retain-context-01.md              | retain-context              | 1        | 8     | 2026-09-12   |
 | 08-keyboard-accessibility-01.md      | keyboard-accessibility      | 1        | 1     | 2026-10-07   |
 

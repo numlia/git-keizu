@@ -298,7 +298,7 @@ export class GitKeizuView {
         fail({ kind: "ineligible" });
         return;
       }
-      await repoManager.registerRepoFromUri(root);
+      await repoManager.registerRepoFromUri(root, launch.controller.signal);
       if (!owner()) return;
       if (!Object.prototype.hasOwnProperty.call(repoManager.getRepos(), result.file.repo)) {
         fail({ kind: "error" });
@@ -369,6 +369,9 @@ export class GitKeizuView {
       repo: launch.file.repo,
       originHash: launch.file.originHash
     };
+    // A retained document can miss the launch while hidden and still hold an older arm.
+    // Bind the visible document to this invocation before it receives the captured file.
+    this.armLaunch(launch);
     launch.key = key;
     launch.phase = "bound";
     const focusListener = vscode.window.onDidChangeWindowState((state) => {

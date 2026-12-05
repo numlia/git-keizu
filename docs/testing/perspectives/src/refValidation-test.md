@@ -65,3 +65,17 @@ Perspectives for the pure functions that check, before starting a Git process, t
 - Type: TC-015
 
 **Failure/normal ratio (smoke detector)**: 2 normal cases (TC-001, TC-017), 17 failure cases (TC-002 to TC-016, TC-018, TC-019). The ratio is 8.5:1, the result of splitting the rejection conditions into one case per branch.
+
+## S2: Ref arguments for existing graph history
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `isSafeGitRefArgument(refName: string): boolean`
+> Target Path: `src/refValidation.ts`
+> Test File: `tests/src/refValidation.test.ts`
+
+| Case ID | Input / Precondition                                                                                                            | Perspective                 | Expected Result                                                                                                                                              | Test method                                               |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| TC-020  | Supply Unicode whitespace inside or at the end of a ref, ASCII whitespace, a reserved component, an option or a revision range. | Boundary - Git ref argument | Graph history accepts the Unicode names verbatim and rejects the malformed arguments. Checkout and push input validation retains its whitespace restriction. | `validates Git ref arguments with ASCII whitespace rules` |
