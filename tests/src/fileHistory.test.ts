@@ -1614,3 +1614,27 @@ describe("findLineageRename / spliceLineageContinuation (S9)", () => {
     expect(spliceLineageContinuation(walkedGroups(), rename1, continuation)).toBeNull();
   });
 });
+
+// @see docs/testing/perspectives/src/fileHistory-test.md
+describe("copied destinations in worktree lineage", () => {
+  // Case: TC-088
+  it("accepts a copy only as the selected worktree path's birth", () => {
+    const h1 = H(2),
+      p1 = H(1);
+    const args = buildLineageQueryArgs(h1, F, true);
+    expect(args).toContain("--diff-filter=AMDRC");
+    expect(args.slice(-2)).toEqual(["--", F]);
+    const stdout = rec(h1, [p1], ["C100", OTHER, F]);
+    expect(parseFileHistoryRecords(stdout, true)?.[0].records[0].entries).toEqual([
+      { status: "A", oldPath: F, newPath: F }
+    ]);
+    expect(parseFileHistoryRecords(stdout)).toBeNull();
+    for (const record of [
+      ["C100", OTHER],
+      ["C101", OTHER, F],
+      ["C99", OTHER, F],
+      ["C100", "", F]
+    ])
+      expect(parseFileHistoryRecords(rec(h1, [p1], record), true)).toBeNull();
+  });
+});

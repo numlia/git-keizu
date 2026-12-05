@@ -284,3 +284,17 @@ Perspectives for the two pure functions behind the lineage continuation: picking
 - Normal: TC-081, TC-083
 
 **Failure / normal ratio (smoke detector)**: 2 normal cases, 5 failure cases. The splice has two missing-commit branches, one wrong-path branch and two boundary ends, which the inventory derives directly. No cases were added or removed to adjust the ratio.
+
+## S10: Copy records at a worktree destination birth
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `buildLineageQueryArgs(anchorHash, requestedPath, copyBirths?)`, `parseFileHistoryRecords(stdout, copyBirths?)`
+> Target Path: `src/fileHistory.ts`
+> Test File: `tests/src/fileHistory.test.ts`
+
+| Case ID | Input / Precondition                                                                                                             | Perspective                  | Expected Result                                                                                                                                   | Test method                                                 |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| TC-088  | Git detects a copy when following a worktree path. Repeat with a historical query, an invalid score and a truncated copy record. | Boundary - copied path birth | Worktree lineage requests copy records. A valid copy becomes an addition at its destination. Historical parsing and malformed copies return null. | `accepts a copy only as the selected worktree path's birth` |

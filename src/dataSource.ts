@@ -1528,12 +1528,19 @@ export class DataSource {
     repo: string,
     anchorHash: string,
     filePath: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    origin: "historical" | "worktree" = "historical"
   ): Promise<FileHistoryEntry[] | null> {
     const requestedPath = normalizeFileHistoryPath(filePath);
     if (!isValidCommitHash(anchorHash) || requestedPath === null) return null;
 
-    const lineage = await this.queryFileHistoryLineage(repo, anchorHash, requestedPath, signal);
+    const lineage = await this.queryFileHistoryLineage(
+      repo,
+      anchorHash,
+      requestedPath,
+      origin === "worktree",
+      signal
+    );
     if (lineage === null) return null;
 
     const boundaryHash = lineage.boundary === null ? null : lineage.boundary.hash;
@@ -1571,20 +1578,24 @@ export class DataSource {
     repo: string,
     anchorHash: string,
     requestedPath: string,
+    copyBirths: boolean,
     signal?: AbortSignal
   ): Promise<LineageResult | null> {
-    let groups = await this.queryFileHistoryRecords(
-      buildLineageQueryArgs(anchorHash, requestedPath),
-      repo,
-      signal
-    );
+    const readLineage = (revision: string, path: string) =>
+      this.queryFileHistoryRecords(
+        buildLineageQueryArgs(revision, path, copyBirths),
+        repo,
+        signal,
+        copyBirths
+      );
+    let groups = await readLineage(anchorHash, requestedPath);
     let followedRenames = 0;
     while (groups !== null) {
       const lineage = applyLineageRules(groups, anchorHash, requestedPath);
       if (lineage === null) return null;
       const rename = findLineageRename(lineage, followedRenames);
       if (rename === null) return lineage;
-      groups = await this.continueFileHistoryLineage(repo, anchorHash, groups, rename, signal);
+      groups = await this.continueFileHistoryLineage(anchorHash, groups, rename, readLineage);
       followedRenames++;
     }
     return null;
@@ -1598,18 +1609,13 @@ export class DataSource {
    * whose ancestors only hold the renamed file at the old path.
    */
   private async continueFileHistoryLineage(
-    repo: string,
     anchorHash: string,
     groups: readonly FileHistoryRecordGroup[],
     rename: FileHistoryEntry,
-    signal?: AbortSignal
+    readLineage: (revision: string, path: string) => Promise<FileHistoryRecordGroup[] | null>
   ): Promise<FileHistoryRecordGroup[] | null> {
     for (const startHash of [anchorHash, rename.hash]) {
-      const continuation = await this.queryFileHistoryRecords(
-        buildLineageQueryArgs(startHash, rename.oldFilePath),
-        repo,
-        signal
-      );
+      const continuation = await readLineage(startHash, rename.oldFilePath);
       if (continuation === null) return null;
       const spliced = spliceLineageContinuation(groups, rename, continuation);
       if (spliced !== null) return spliced;
@@ -1620,10 +1626,11 @@ export class DataSource {
   private async queryFileHistoryRecords(
     args: string[],
     repo: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    copyBirths = false
   ): Promise<FileHistoryRecordGroup[] | null> {
     const result = await this.runGitQuery(args, repo, signal);
-    return result.kind === "error" ? null : parseFileHistoryRecords(result.stdout);
+    return result.kind === "error" ? null : parseFileHistoryRecords(result.stdout, copyBirths);
   }
 
   private async queryFileHistoryAncestry(

@@ -39,17 +39,18 @@ W1. Use disposable Git repositories. Inspect the root, full OID, symbolic attach
 > Added: 2026-12-05
 > Status: active
 > Supersedes: -
-> Signature: `DataSource.getFileHistory(repo, anchorHash, filePath, signal?)`
+> Signature: `DataSource.getFileHistory(repo, anchorHash, filePath, signal?, origin?)`
 > Target Path: `src/dataSource.ts` (Captured-origin traversal and cancellation)
 > Test File: `tests/src/worktreeFileHistory.git.test.ts`
 
 W1/W3. Compare full hash membership and historical paths with real histories. Existing rename, path-reuse, deletion, qualifying-merge and diff suites remain regression checks.
 
-| Case ID | Input / Precondition                                                                                        | Perspective                | Expected Result                                                                                                        | Test method                                                   |
-| ------- | ----------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| TC-421  | Build a qualifying merge reachable from the captured HEAD and unreachable from the last single-path change. | Normal - full ancestry     | Traversal includes the qualifying merge from the captured OID. Traversal from the single-path change omits it.         | `traverses qualifying merges from the full worktree origin`   |
-| TC-422  | Return a successful empty traversal and separately fail a rename, ancestry or lineage subprocess.           | External - walk outcome    | Successful emptiness yields [] and failed traversal yields null. Three-argument historical calls still work.           | `distinguishes an empty walk from a failed walk`              |
-| TC-423  | Abort during resolution, a running rename query or ancestry traversal.                                      | External - cancelled child | The running child terminates, subsequent Git reads do not start, and no usable result escapes the cancelled operation. | `stops the running Git child and all remaining history reads` |
+| Case ID | Input / Precondition                                                                                        | Perspective                   | Expected Result                                                                                                        | Test method                                                   |
+| ------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| TC-421  | Build a qualifying merge reachable from the captured HEAD and unreachable from the last single-path change. | Normal - full ancestry        | Traversal includes the qualifying merge from the captured OID. Traversal from the single-path change omits it.         | `traverses qualifying merges from the full worktree origin`   |
+| TC-422  | Return a successful empty traversal and separately fail a rename, ancestry or lineage subprocess.           | External - walk outcome       | Successful emptiness yields [] and failed traversal yields null. Three-argument historical calls still work.           | `distinguishes an empty walk from a failed walk`              |
+| TC-423  | Abort during resolution, a running rename query or ancestry traversal.                                      | External - cancelled child    | The running child terminates, subsequent Git reads do not start, and no usable result escapes the cancelled operation. | `stops the running Git child and all remaining history reads` |
+| TC-439  | Add an identical empty or nonempty file beside its source and later rename it.                              | Boundary - copied destination | Worktree traversal includes the new path's addition and subsequent rename without any commits from its copy source.    | `ends a copied worktree lineage at the destination birth`     |
 
 ## S60: Verify candidate order and ordinary position
 

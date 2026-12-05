@@ -482,7 +482,8 @@ export class GitKeizuView {
         file.repo,
         file.originHash,
         file.filePath,
-        launch.controller.signal
+        launch.controller.signal,
+        "worktree"
       );
     } catch {
       entries = null;

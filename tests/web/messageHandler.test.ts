@@ -1450,3 +1450,63 @@ describe("handleMessage removeWorktree call counts (S19)", () => {
     expect(gitKeizu.refresh).toHaveBeenCalledTimes(0);
   });
 });
+
+// @see docs/testing/perspectives/web/messageHandler-test/05-file-history-01.md
+describe("worktree history event routing", () => {
+  const key = { viewId: "view", invocationId: "attempt", originHash: "origin", repo: "/repo" };
+  const file = {
+    repo: key.repo,
+    originHash: key.originHash,
+    filePath: "src/x.ts",
+    branchRef: null
+  };
+  function delivered(message: import("../../src/types").WorktreeHistoryEvent) {
+    const view = createMockGitKeizuView();
+    handleMessage(message, view);
+    expect(view.receiveWorktreeHistory).toHaveBeenCalledExactlyOnceWith(message);
+    for (const [method, callback] of Object.entries(view))
+      if (method !== "receiveWorktreeHistory") expect(callback, method).not.toHaveBeenCalled();
+  }
+  // Case: TC-098
+  it("dispatches armWorktreeHistory", () =>
+    delivered({
+      command: "armWorktreeHistory",
+      viewId: key.viewId,
+      invocationId: key.invocationId
+    }));
+  // Case: TC-099
+  it("dispatches beginWorktreeHistory", () =>
+    delivered({ command: "beginWorktreeHistory", ...key, file }));
+  // Case: TC-100
+  it("dispatches worktreeHistoryEntries without folding results", () => {
+    const row = {
+      hash: "h",
+      parentHashes: [],
+      type: "M" as const,
+      newFilePath: "x",
+      oldFilePath: "x",
+      historicalPath: "x",
+      isMerge: false
+    };
+    for (const entries of [null, [], [row]])
+      delivered({ command: "worktreeHistoryEntries", ...key, entries });
+  });
+  // Case: TC-101
+  it("dispatches worktreeHistoryProbe", () =>
+    delivered({ command: "worktreeHistoryProbe", ...key, serial: 7, result: { kind: "changed" } }));
+  // Case: TC-102
+  it("dispatches worktreeHistoryGraph", () =>
+    delivered({
+      command: "worktreeHistoryGraph",
+      ...key,
+      serial: 8,
+      proofId: "proof",
+      result: { kind: "error" }
+    }));
+  // Case: TC-104
+  it("dispatches worktreeHistoryFocusLost", () =>
+    delivered({ command: "worktreeHistoryFocusLost", ...key }));
+  // Case: TC-103
+  it("dispatches revokeWorktreeHistory", () =>
+    delivered({ command: "revokeWorktreeHistory", ...key }));
+});

@@ -16,6 +16,8 @@ import {
   DetachedWorktreeInfo,
   FileHistoryChangeType,
   FileHistoryEntry,
+  GitCommitNode,
+  isWorktreeHistoryMatch,
   PushTarget,
   RemoteBranchTarget,
   RequestCheckoutBranch,
@@ -1600,5 +1602,54 @@ describe("RequestRemoveWorktree branch-deletion union (S10)", () => {
     );
 
     expect(diagnostics).toHaveLength(0);
+  });
+});
+
+// @see docs/testing/perspectives/src/types-test.md
+describe("isWorktreeHistoryMatch", () => {
+  const hash = "a".repeat(40);
+  const row: GitCommitNode = {
+    hash,
+    author: "A",
+    date: 0,
+    email: "a@b",
+    message: "m",
+    parentHashes: [],
+    refs: [],
+    stash: null
+  };
+  const members = new Set([hash]);
+  // Case: TC-127
+  it("excludes stash-marked rows even at branches and pins", () => {
+    for (const refs of [[], [{ hash, name: "main", type: "head" as const }]]) {
+      expect(
+        isWorktreeHistoryMatch(
+          {
+            ...row,
+            refs,
+            stash: { selector: "stash@{0}", baseHash: hash, untrackedFilesHash: null }
+          },
+          members
+        )
+      ).toBe(false);
+    }
+  });
+  // Case: TC-128
+  it("excludes the uncommitted row even on membership", () =>
+    expect(
+      isWorktreeHistoryMatch(
+        { ...row, hash: UNCOMMITTED_CHANGES_HASH },
+        new Set([UNCOMMITTED_CHANGES_HASH])
+      )
+    ).toBe(false));
+  // Case: TC-129
+  it("accepts ordinary and pinned members", () => {
+    for (const refs of [[], [{ hash, name: "main", type: "head" as const }]])
+      expect(isWorktreeHistoryMatch({ ...row, refs }, members)).toBe(true);
+  });
+  // Case: TC-130
+  it("requires exact full hash membership", () => {
+    for (const other of [hash.slice(0, 8), `${hash.slice(0, -1)}b`])
+      expect(isWorktreeHistoryMatch(row, new Set([other]))).toBe(false);
   });
 });

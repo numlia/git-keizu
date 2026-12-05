@@ -74,11 +74,40 @@ vi.mock("vscode", () => ({
       dispose: vi.fn()
     })),
     activeTextEditor: undefined,
+    state: { focused: true },
+    showInformationMessage: vi.fn(),
+    onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidChangeWindowState: vi.fn(() => ({ dispose: vi.fn() })),
+    tabGroups: {
+      activeTabGroup: { activeTab: null },
+      onDidChangeTabs: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidChangeTabGroups: vi.fn(() => ({ dispose: vi.fn() }))
+    },
     createTerminal: mocks.createTerminal
   },
-  Uri: {
-    file: vi.fn((p: string) => ({ fsPath: p, toString: () => p }))
+  Uri: class MockUri {
+    static file = vi.fn((fsPath: string) => new MockUri(fsPath));
+    constructor(
+      readonly fsPath: string,
+      readonly scheme = "file",
+      readonly authority = ""
+    ) {}
+    get path() {
+      return this.fsPath;
+    }
+    with(change: { scheme?: string; authority?: string }) {
+      return new MockUri(
+        this.fsPath,
+        change.scheme ?? this.scheme,
+        change.authority ?? this.authority
+      );
+    }
+    toString() {
+      return this.fsPath;
+    }
   },
+  env: { remoteName: "ssh" },
+  ExtensionKind: { Workspace: 2 },
   ViewColumn: { One: 1 },
   commands: { executeCommand: mocks.executeCommand },
   workspace: {
@@ -1329,6 +1358,453 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       rootUri
     );
   }
+
+  // @see docs/testing/perspectives/src/gitGraphView-test/06-file-history-01.md
+  describe("worktree history invocation ownership", () => {
+    const file = { repo: SCM_REPO, originHash: "a".repeat(40), filePath: "x.ts", branchRef: null };
+    const rows = [
+      {
+        hash: file.originHash,
+        historicalPath: file.filePath,
+        oldFilePath: file.filePath,
+        newFilePath: file.filePath,
+        isMerge: false,
+        type: "A",
+        parentHashes: []
+      }
+    ];
+    const ctx = {
+      extensionPath: "/extension",
+      extension: { extensionKind: 2 },
+      extensionUri: { scheme: "vscode-remote", authority: "ssh+mine" }
+    } as vscode.ExtensionContext;
+    let deps: ReturnType<typeof createDeps>;
+    const data = {
+      resolveWorktreeFile: vi.fn(),
+      getCommits: vi.fn(),
+      getFileHistory: vi.fn(),
+      getBranches: vi.fn(),
+      getRepositoryStateWatchPaths: vi.fn(),
+      probeFileHistory: vi.fn(),
+      materializeFileHistory: vi.fn()
+    };
+    const ok = { kind: "ok", file };
+    const query = {
+      repo: SCM_REPO,
+      branches: [],
+      authors: [],
+      showRemoteBranches: true,
+      extraStarts: [],
+      commitOrdering: "date"
+    };
+    const probeInput = { query, depth: 300, appliedRows: null, prefix: null };
+    const read = (resource: unknown = vscode.Uri.file(`${SCM_REPO}/x.ts`)) =>
+      GitKeizuView.showFileHistory(
+        () => resource,
+        ctx,
+        deps.mockDataSource,
+        deps.mockExtensionState,
+        deps.mockAvatarManager,
+        deps.mockRepoManager,
+        savedDiffs
+      );
+    function events(command: string): Record<string, unknown>[] {
+      return mocks.postMessage.mock.calls.map(([m]) => m).filter((m) => m.command === command);
+    }
+    function last(command: string) {
+      const value = events(command).at(-1);
+      if (!value) throw new Error(`Missing ${command}`);
+      return value;
+    }
+    function send(command: string, payload: Record<string, unknown> = {}) {
+      return mocks.messageHandler.current!({ ...payload, command });
+    }
+    async function ready() {
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      await vi.waitFor(() => expect(panel.webview.html).toContain("var viewState"));
+      const { viewId } = JSON.parse(panel.webview.html.match(/var viewState = (.+?);/)![1]);
+      await send("fileHistoryViewReady", { viewId });
+      return viewId as string;
+    }
+    async function bound() {
+      await read();
+      await ready();
+      const { invocationId, viewId, repo, originHash } = last("beginWorktreeHistory");
+      return { invocationId, viewId, repo, originHash };
+    }
+    beforeEach(() => {
+      deps = createDeps({ [SCM_REPO]: REPO_STATE, [SIBLING_REPO]: REPO_STATE });
+      Object.assign(deps.mockDataSource, data);
+      data.resolveWorktreeFile.mockReset().mockResolvedValue(ok);
+      data.getFileHistory.mockReset().mockResolvedValue(rows);
+      data.getBranches
+        .mockReset()
+        .mockResolvedValue({ branches: ["main"], head: "main", error: false });
+      data.getRepositoryStateWatchPaths
+        .mockReset()
+        .mockImplementation(async (repo: string) => [`${repo}/.git`]);
+      data.probeFileHistory.mockReset().mockResolvedValue({
+        kind: "found",
+        query,
+        proofId: "proof",
+        hash: file.originHash,
+        position: null
+      });
+      data.materializeFileHistory
+        .mockReset()
+        .mockResolvedValue({ kind: "ready", load: { commits: [] } });
+    });
+    // Case: TC-436
+    it("supersedes the older invocation before it can open or notify", async () => {
+      const wait = createDeferred();
+      data.resolveWorktreeFile.mockImplementationOnce(async () => {
+        await wait.promise;
+        throw new Error("old read");
+      });
+      const older = read(vscode.Uri.file(`${SIBLING_REPO}/x.ts`));
+      const signal = data.resolveWorktreeFile.mock.calls[0][1];
+      const key = await bound();
+      wait.resolve();
+      await older;
+      await send("worktreeHistoryApplied", key);
+      expect(signal.aborted).toBe(true);
+      expect(mockRegisterRepoFromUri).toHaveBeenCalledExactlyOnceWith(vscode.Uri.file(file.repo));
+      expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+      expect(data.getFileHistory).toHaveBeenCalledExactlyOnceWith(
+        file.repo,
+        file.originHash,
+        file.filePath,
+        expect.any(AbortSignal),
+        "worktree"
+      );
+    });
+    // Case: TC-437
+    it("assigns a fresh owner even to duplicate and invalid launches", async () => {
+      const waits = [createDeferred(), createDeferred()];
+      for (const w of waits)
+        data.resolveWorktreeFile.mockImplementationOnce(async () => {
+          await w.promise;
+          return ok;
+        });
+      const first = read(),
+        second = read();
+      await read(null);
+      for (const w of waits) w.resolve();
+      await Promise.all([first, second]);
+      const signals = data.resolveWorktreeFile.mock.calls.map((call) => call[1]);
+      expect(signals[0]).not.toBe(signals[1]);
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+      expect(mockRegisterRepoFromUri).not.toHaveBeenCalled();
+      expect(createWebviewPanelMock).not.toHaveBeenCalled();
+    });
+    // Case: TC-438
+    it("reports pre-panel outcomes without opening a graph", async () => {
+      for (const [kind, expected] of [
+        ["absent", "“x.ts” is absent from this worktree’s HEAD."],
+        ["unborn", "This worktree has no HEAD commit yet."],
+        ["unsupported", "File history requires a repository with 40-character commit IDs."],
+        ["changed", "The worktree checkout changed. Run Show File History again."],
+        ["error", "Unable to look up file history in this worktree."],
+        ["ineligible", "Choose a file in a Git worktree to show its history."]
+      ]) {
+        data.resolveWorktreeFile.mockResolvedValueOnce({ kind, filePath: "x.ts" });
+        await read();
+        expect(vscode.window.showInformationMessage).toHaveBeenLastCalledWith(expected);
+      }
+      expect(mockRegisterRepoFromUri).not.toHaveBeenCalled();
+      expect(createWebviewPanelMock).not.toHaveBeenCalled();
+    });
+    // Case: TC-439
+    it("checks the exact registered root after registration completes", async () => {
+      const waiting = deferNextRegistration();
+      const pending = read();
+      await vi.waitFor(() => expect(mockRegisterRepoFromUri).toHaveBeenCalledOnce());
+      await read(null);
+      waiting.resolve();
+      await pending;
+      mocks.getRepos.mockReturnValue({ [SIBLING_REPO]: REPO_STATE });
+      await read();
+      expect(createWebviewPanelMock).not.toHaveBeenCalled();
+      expect(vscode.window.showInformationMessage).toHaveBeenLastCalledWith(
+        "Unable to look up file history in this worktree."
+      );
+    });
+    // Case: TC-440
+    it("waits for the target applied graph before walking exactly once", async () => {
+      await read();
+      expect(events("beginWorktreeHistory")).toEqual([]);
+      const viewId = await ready();
+      await send("fileHistoryViewReady", { viewId });
+      const key = last("beginWorktreeHistory");
+      await send("worktreeHistoryApplied", { ...key, repo: SIBLING_REPO });
+      expect(data.getFileHistory).not.toHaveBeenCalled();
+      await send("worktreeHistoryApplied", key);
+      await send("worktreeHistoryApplied", key);
+      expect(events("beginWorktreeHistory")).toHaveLength(1);
+      expect(events("worktreeHistoryEntries")).toHaveLength(1);
+      expect(data.getFileHistory).toHaveBeenCalledOnce();
+    });
+    // Case: TC-441
+    it("reuses ready retained panels without duplicate walks", async () => {
+      await show(deps);
+      await ready();
+      const key = await bound();
+      vi.mocked(vscode.window.onDidChangeWindowState).mock.lastCall![0]({
+        focused: false,
+        active: false
+      });
+      expect(events("worktreeHistoryFocusLost")).toEqual([
+        { command: "worktreeHistoryFocusLost", ...key }
+      ]);
+      await send("worktreeHistoryApplied", key);
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      panel.visible = false;
+      mocks.panelViewStateHandler!();
+      panel.visible = true;
+      mocks.panelViewStateHandler!();
+      await send("worktreeHistoryApplied", key);
+      expect(events("beginWorktreeHistory")).toHaveLength(1);
+      expect(data.getFileHistory).toHaveBeenCalledOnce();
+    });
+    // Case: TC-442
+    it("cancels a delayed reveal after the launch context changes", async () => {
+      await show(deps);
+      const viewId = await ready();
+      for (const action of ["editor", "tab", "window", "interrupt"]) {
+        const gate = deferNextRegistration();
+        const run = read();
+        await vi.waitFor(() =>
+          expect(mockRegisterRepoFromUri.mock.calls.length).toBeGreaterThan(0)
+        );
+        if (action === "editor")
+          vi.mocked(vscode.window.onDidChangeActiveTextEditor).mock.lastCall![0](
+            {} as vscode.TextEditor
+          );
+        else if (action === "window")
+          vi.mocked(vscode.window.onDidChangeWindowState).mock.lastCall![0]({
+            focused: false,
+            active: false
+          });
+        else if (action === "tab") {
+          Object.defineProperty(vscode.window.tabGroups.activeTabGroup, "activeTab", {
+            configurable: true,
+            value: {}
+          });
+          vi.mocked(vscode.window.tabGroups.onDidChangeTabs).mock.lastCall![0]({
+            opened: [],
+            closed: [],
+            changed: []
+          });
+        } else
+          await send("worktreeHistoryViewAction", {
+            viewId,
+            invocationId: last("armWorktreeHistory").invocationId,
+            action: "interrupt"
+          });
+        gate.resolve();
+        await run;
+        mockRegisterRepoFromUri.mockClear();
+      }
+      expect(events("beginWorktreeHistory")).toEqual([]);
+      expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+    });
+    // Case: TC-443
+    it("invalidates pending and bound work on close or recreation", async () => {
+      await show(deps);
+      await ready();
+      const gate = deferNextRegistration();
+      const resolving = read();
+      await vi.waitFor(() => expect(mockRegisterRepoFromUri).toHaveBeenCalledOnce());
+      GitKeizuView.currentPanel!.dispose();
+      gate.resolve();
+      await resolving;
+      const key = await bound(),
+        walk = createDeferred();
+      data.getFileHistory.mockImplementationOnce(async () => {
+        await walk.promise;
+        return rows;
+      });
+      const walking = send("worktreeHistoryApplied", key);
+      const historicalReply = createDeferred();
+      data.getFileHistory.mockImplementationOnce(async () => {
+        await historicalReply.promise;
+        return rows;
+      });
+      const anchored = send("fileHistory", {
+        requestId: 1,
+        repo: file.repo,
+        anchorHash: file.originHash,
+        filePath: file.filePath
+      });
+      GitKeizuView.currentPanel!.dispose();
+      await show(deps);
+      await ready();
+      walk.resolve();
+      historicalReply.resolve();
+      await Promise.all([walking, anchored]);
+      expect(events("worktreeHistoryEntries")).toEqual([]);
+      expect(events("fileHistory")).toEqual([]);
+      expect(data.getFileHistory.mock.calls[0][3].aborted).toBe(true);
+    });
+    async function select(viewId: string, repo: string, generation: number) {
+      return send("loadBranches", {
+        viewId,
+        repo,
+        selectionGeneration: generation,
+        requestId: `r${generation}`,
+        showRemoteBranches: true,
+        hard: true
+      });
+    }
+    // Case: TC-444
+    it("rejects stale branch saves and watcher starts across A B A", async () => {
+      await show(deps);
+      const viewId = await ready(),
+        oldA = createDeferred(),
+        oldB = createDeferred();
+      data.getBranches.mockImplementationOnce(async () => {
+        await oldA.promise;
+        return { branches: ["stale"], head: "stale" };
+      });
+      const first = select(viewId, SCM_REPO, 1);
+      data.getRepositoryStateWatchPaths.mockImplementationOnce(async () => {
+        await oldB.promise;
+        return ["stale roots"];
+      });
+      const second = select(viewId, SIBLING_REPO, 2);
+      await vi.waitFor(() => expect(data.getRepositoryStateWatchPaths).toHaveBeenCalledOnce());
+      await select(viewId, SCM_REPO, 3);
+      oldB.resolve();
+      oldA.resolve();
+      await Promise.all([first, second]);
+      expect(events("loadBranches").map((m) => m.requestId)).toEqual(["r2", "r3"]);
+      expect(deps.mockExtensionState.setLastActiveRepo).toHaveBeenLastCalledWith(SCM_REPO);
+      expect(mocks.repoFileWatcherStart).toHaveBeenCalledExactlyOnceWith([`${SCM_REPO}/.git`]);
+    });
+    // Case: TC-445
+    it("gates restored manual and retained watcher writes by owner", async () => {
+      await show(deps);
+      const viewId = await ready(),
+        late = createDeferred();
+      data.getBranches.mockImplementationOnce(async () => {
+        await late.promise;
+        return { branches: ["wrong"], head: "wrong" };
+      });
+      const old = select(viewId, SIBLING_REPO, 1);
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      panel.visible = false;
+      mocks.panelViewStateHandler!();
+      panel.visible = true;
+      mocks.panelViewStateHandler!();
+      await select(viewId, SCM_REPO, 2);
+      late.resolve();
+      await old;
+      expect(events("loadBranches").map((m) => m.requestId)).toEqual(["r2"]);
+      expect(deps.mockExtensionState.setLastActiveRepo).toHaveBeenLastCalledWith(SCM_REPO);
+      expect(mocks.repoFileWatcherStart).toHaveBeenCalledExactlyOnceWith([`${SCM_REPO}/.git`]);
+    });
+    // Case: TC-446
+    it("binds probes and graph proofs to the captured entry", async () => {
+      const key = await bound();
+      await send("worktreeHistoryApplied", key);
+      const probe = { ...key, serial: 1, input: probeInput };
+      for (const field of ["viewId", "invocationId", "repo", "originHash", "serial"])
+        await send("probeWorktreeHistory", { ...probe, [field]: "wrong" });
+      await send("probeWorktreeHistory", {
+        ...probe,
+        input: { ...probeInput, query: { ...query, extraStarts: ["foreign"] } }
+      });
+      expect(data.probeFileHistory).not.toHaveBeenCalled();
+      await send("probeWorktreeHistory", probe);
+      const apply = { ...key, serial: 2, depth: 300, proofId: "proof" };
+      for (const field of ["proofId", "serial", "depth", "viewId"])
+        await send("applyWorktreeHistory", { ...apply, [field]: "wrong" });
+      expect(data.materializeFileHistory).not.toHaveBeenCalled();
+      await send("applyWorktreeHistory", apply);
+      expect(data.materializeFileHistory).toHaveBeenCalledExactlyOnceWith(
+        "proof",
+        300,
+        expect.any(AbortSignal)
+      );
+      expect(events("worktreeHistoryGraph")).toHaveLength(1);
+    });
+    // Case: TC-447
+    it("releases only the matching pending proof or active starts", async () => {
+      const a = await bound();
+      await send("worktreeHistoryApplied", a);
+      const extended = { ...query, extraStarts: [file.originHash] };
+      data.probeFileHistory.mockResolvedValueOnce({
+        kind: "found",
+        query: extended,
+        proofId: "proof",
+        hash: file.originHash,
+        position: null
+      });
+      await send("probeWorktreeHistory", {
+        ...a,
+        serial: 1,
+        input: { ...probeInput, query: extended }
+      });
+      await send("applyWorktreeHistory", { ...a, serial: 2, depth: 300, proofId: "proof" });
+      await send("finishWorktreeHistory", { ...a, outcome: "selected" });
+      const b = await bound();
+      await send("worktreeHistoryApplied", b);
+      const wait = createDeferred();
+      data.probeFileHistory.mockImplementationOnce(async () => {
+        await wait.promise;
+        return { kind: "error" };
+      });
+      const pending = send("probeWorktreeHistory", {
+        ...b,
+        serial: 1,
+        input: { ...probeInput, query: extended }
+      });
+      await send("worktreeHistoryViewAction", { ...b, action: "interrupt" });
+      wait.resolve();
+      await pending;
+      expect(data.probeFileHistory.mock.lastCall![2].aborted).toBe(true);
+      expect(events("worktreeHistoryProbe").map((m) => m.invocationId)).toEqual([a.invocationId]);
+      expect(events("revokeWorktreeHistory").at(-1)?.invocationId).toBe(b.invocationId);
+      data.getCommits.mockResolvedValue({ commits: [], moreCommitsAvailable: false, head: null });
+      const readActive = () =>
+        send("loadCommits", {
+          ...extended,
+          worktreeOwner: a,
+          requestId: "page",
+          hard: false,
+          maxCommits: 400
+        });
+      await readActive();
+      expect(data.getCommits).toHaveBeenCalledExactlyOnceWith(
+        file.repo,
+        [],
+        400,
+        true,
+        [],
+        "date",
+        [file.originHash]
+      );
+      await send("worktreeHistoryViewAction", { ...b, action: "leave" });
+      await readActive();
+      expect(data.getCommits).toHaveBeenCalledTimes(2);
+      await send("worktreeHistoryViewAction", { ...a, action: "leave" });
+      await readActive();
+      expect(data.getCommits).toHaveBeenCalledTimes(2);
+    });
+    // Case: TC-448
+    it("closes outstanding work and ignores duplicate completion", async () => {
+      const key = await bound();
+      await send("worktreeHistoryApplied", key);
+      const signal = data.getFileHistory.mock.lastCall![3];
+      await send("finishWorktreeHistory", { ...key, outcome: "selected" });
+      await send("finishWorktreeHistory", { ...key, outcome: "selected" });
+      expect(signal.aborted).toBe(true);
+      GitKeizuView.currentPanel!.dispose();
+      await send("worktreeHistoryApplied", key);
+      expect(data.getFileHistory).toHaveBeenCalledOnce();
+      expect(events("worktreeHistoryEntries")).toHaveLength(1);
+    });
+  });
 
   function createRootUri(): import("vscode").Uri {
     return { fsPath: SCM_REPO } as unknown as import("vscode").Uri;

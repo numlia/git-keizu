@@ -2,12 +2,12 @@
 
 > Source: `web/messageHandler.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-05T11:30:46Z
+> Generated: 2026-12-05T12:43:37Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 5
 > Total Sections: 21
-> Total Cases: 81
+> Total Cases: 82
 
 ## Shards
 
@@ -17,7 +17,7 @@
 | 02-worktree-and-details-01.md    | worktree-and-details    | 9        | 26    | 2026-10-27   |
 | 03-git-operation-responses-01.md | git-operation-responses | 3        | 13    | 2026-09-29   |
 | 04-branch-cleanup-01.md          | branch-cleanup          | 1        | 3     | 2026-08-25   |
-| 05-file-history-01.md            | file-history            | 2        | 9     | 2026-12-05   |
+| 05-file-history-01.md            | file-history            | 2        | 10    | 2026-12-05   |
 
 ## Origin Coverage
 

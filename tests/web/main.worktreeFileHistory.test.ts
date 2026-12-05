@@ -1,0 +1,806 @@
+// @vitest-environment jsdom
+// @see docs/testing/perspectives/web/main-test/10-file-history-02.md
+import { readFileSync } from "node:fs";
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { EntryKey, GitCommitNode, ProbeResult, RequestMessage } from "../../src/types";
+import { vscode } from "../../web/utils";
+import { dispatchHostMessage as dispatch, mountTestGraphDocument } from "./setup";
+
+const repo = "/repo",
+  other = "/other",
+  filename = "src/format.ts";
+const messages = JSON.parse(readFileSync("l10n/web/web.l10n.en.json", "utf8"));
+const row = (hash: string, extra: Partial<GitCommitNode> = {}): GitCommitNode => ({
+  hash,
+  parentHashes: [],
+  author: "Bob",
+  email: "b@e",
+  message: hash,
+  date: 1,
+  refs: [],
+  stash: null,
+  ...extra
+});
+const entries = (...hashes: string[]) =>
+  hashes.map((hash) => ({
+    hash,
+    parentHashes: [],
+    type: "M" as const,
+    historicalPath: hash === "old" ? "before.ts" : filename,
+    oldFilePath: filename,
+    newFilePath: filename,
+    isMerge: false
+  }));
+const baseRows = [row("readme"), row("base"), row("old")],
+  newRows = [row("pin"), row("readme"), row("winner"), row("base"), row("old")];
+const ids = (rows: GitCommitNode[]) => rows.map((row) => row.hash);
+const elem = (id: string) => document.getElementById(id) as HTMLElement;
+const mounted = (hash: string) =>
+  document.querySelector<HTMLElement>(`tr.commit[data-hash="${hash}"]`);
+const mountedHashes = () =>
+  Array.from(document.querySelectorAll<HTMLElement>("tr.commit"), (e) => e.dataset.hash);
+const cursor = () => document.querySelector<HTMLElement>("tr.fileHistoryCurrent")?.dataset.hash;
+const state = () => vi.mocked(vscode.setState).mock.lastCall![0] as WebViewState;
+const posts = <T extends RequestMessage["command"]>(command: T) =>
+  vi
+    .mocked(vscode.postMessage)
+    .mock.calls.map(([msg]) => msg as RequestMessage)
+    .filter((m): m is Extract<RequestMessage, { command: T }> => m.command === command);
+function last<T extends RequestMessage["command"]>(cmd: T) {
+  const msg = posts(cmd).at(-1);
+  if (!msg) throw new Error(`Expected posted ${cmd}`);
+  return msg;
+}
+let documentCount = 0,
+  attempt = 0,
+  viewId = "";
+const layoutHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!.get!;
+async function boot(saved: WebViewState | null = null) {
+  vi.resetModules();
+  vi.mocked(acquireVsCodeApi).mockReturnValue(vscode);
+  vi.mocked(vscode.getState).mockReturnValueOnce(saved);
+  viewId = `view-${++documentCount}`;
+  mountTestGraphDocument(viewId, repo, other);
+  globalThis.webviewMessages = messages;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  await import("../../web/main");
+  expect(last("fileHistoryViewReady").viewId).toBe(viewId);
+}
+function branches() {
+  const req = last("loadBranches");
+  dispatch({
+    command: "loadBranches",
+    requestId: req.requestId,
+    branches: ["main", "side"],
+    head: "main",
+    isRepo: true,
+    hard: req.hard
+  });
+}
+function graph(rows = baseRows, extra: Record<string, unknown> = {}) {
+  const req = last("loadCommits");
+  dispatch({
+    command: "loadCommits",
+    requestId: req.requestId,
+    hard: req.hard,
+    commits: rows,
+    authors: ["Alice", "Bob"],
+    head: rows[0]?.hash ?? null,
+    moreCommitsAvailable: true,
+    history: {
+      kind: "verified",
+      snapshot: "refs",
+      hashes: ids(rows),
+      requestedCount: req.maxCommits
+    },
+    fileRowEvidence: { kind: "verified", snapshot: "row-evidence" },
+    ...extra
+  });
+}
+function refresh(rows = baseRows, extra: Record<string, unknown> = {}) {
+  dispatch({ command: "refresh" });
+  branches();
+  graph(rows, extra);
+}
+function begin(
+  options: { filePath?: string; branchRef?: string | null; refresh?: true; target?: string } = {}
+) {
+  const key: EntryKey = {
+    repo: options.target ?? repo,
+    viewId,
+    originHash: "tip",
+    invocationId: `launch-${++attempt}`
+  };
+  dispatch({ command: "armWorktreeHistory", viewId, invocationId: key.invocationId });
+  dispatch({
+    command: "beginWorktreeHistory",
+    ...key,
+    file: {
+      repo: key.repo,
+      originHash: key.originHash,
+      filePath: options.filePath ?? filename,
+      branchRef: options.branchRef === undefined ? "refs/heads/main" : options.branchRef
+    },
+    refresh: options.refresh
+  });
+  return key;
+}
+function walk(key: EntryKey, values: ReturnType<typeof entries> | null) {
+  dispatch({ command: "worktreeHistoryEntries", ...key, focusGraph: true, entries: values });
+}
+function probeReply(key: EntryKey, result: ProbeResult) {
+  const probe = last("probeWorktreeHistory");
+  dispatch({ command: "worktreeHistoryProbe", ...key, serial: probe.serial, result });
+}
+function found(key: EntryKey, position: number | null, hash = "winner") {
+  const query = last("probeWorktreeHistory").input.query;
+  probeReply(key, { kind: "found", hash, query, proofId: "proof", position });
+}
+function stage(key: EntryKey, rows = newRows, kind = "ready") {
+  const req = last("applyWorktreeHistory");
+  const result =
+    kind === "ready"
+      ? {
+          kind,
+          load: {
+            command: "loadCommits",
+            hard: true,
+            commits: rows,
+            authors: ["Bob", "Alice"],
+            head: rows[0]?.hash,
+            moreCommitsAvailable: true,
+            history: {
+              kind: "verified",
+              hashes: ids(rows),
+              snapshot: "staged",
+              requestedCount: req.depth
+            },
+            fileRowEvidence: { kind: "verified", snapshot: "staged-rows" }
+          },
+          branches: { branches: ["main", "side"], head: "main" }
+        }
+      : { kind };
+  dispatch({
+    command: "worktreeHistoryGraph",
+    ...key,
+    proofId: req.proofId,
+    serial: req.serial,
+    result
+  });
+}
+function finish(key: EntryKey) {
+  return posts("finishWorktreeHistory")
+    .filter((m) => m.invocationId === key.invocationId)
+    .map((m) => m.outcome);
+}
+function transfer(depth = 925, options: { branchRef?: string | null; filePath?: string } = {}) {
+  const key = begin(options);
+  walk(key, entries("winner", "pin", "old-name"));
+  found(key, depth);
+  return key;
+}
+function setFilter(id: "branchSelect" | "authorSelect", value: string, apply = true) {
+  elem(id).querySelector<HTMLElement>(".dropdownCurrentValue")!.click();
+  elem(id).querySelector<HTMLElement>(`[role=option][title="${value}"]`)!.click();
+  if (apply) elem(id).querySelector<HTMLElement>(".dropdownHint button")!.click();
+  else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+}
+function remote() {
+  (elem("showRemoteBranchesCheckbox") as HTMLInputElement).click();
+}
+function filtered() {
+  remote();
+  branches();
+  graph();
+  setFilter("branchSelect", "main");
+  graph();
+  setFilter("authorSelect", "Bob");
+  graph();
+}
+function detail(hash: string) {
+  return {
+    hash,
+    parents: [],
+    author: "Bob",
+    email: "b@e",
+    date: 1,
+    committer: "Bob",
+    committerEmail: "b@e",
+    body: `details of ${hash}`,
+    fileChanges: [
+      { type: "M", newFilePath: "b.txt", oldFilePath: "b.txt", additions: 1, deletions: 0 }
+    ]
+  };
+}
+function open(hash: string, pending = false) {
+  mounted(hash)!.click();
+  if (!pending) dispatch({ command: "commitDetails", commitDetails: detail(hash) });
+}
+function compare(pending = false) {
+  open("base");
+  mounted("old")!.dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
+  if (!pending)
+    dispatch({
+      command: "compareCommits",
+      fromHash: "old",
+      toHash: "base",
+      fileChanges: detail("base").fileChanges
+    });
+}
+function exit() {
+  elem("fileHistoryExit").click();
+}
+const restore = (rows = baseRows) => {
+  branches();
+  graph(rows);
+};
+function fullTemp() {
+  const key = begin({ branchRef: null });
+  walk(key, entries("winner", "pin"));
+  probeReply(key, { kind: "end" });
+  found(key, null);
+  elem("dialogAction").click();
+  stage(key);
+  expect(finish(key)).toEqual(["selected"]);
+  return key;
+}
+
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  vi.mocked(vscode.postMessage).mockClear();
+  vi.mocked(vscode.setState).mockClear();
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this.id === "scrollContainer") return 144;
+    if (this.id === "tableColHeaders") return 11;
+    if (this.tagName === "TABLE") return 12 + 24 * this.querySelectorAll("tr.commit").length;
+    return layoutHeight.call(this);
+  });
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.matches("tr.commit") ? 12 + Number(this.dataset.id) * 24 : 0;
+  });
+  await boot();
+  branches();
+  graph();
+});
+describe("file menu entry on the displayed graph", () => {
+  // Case: TC-839
+  it("selects and focuses the first offscreen file match through the menu", () => {
+    const rows = Array.from({ length: 600 }, (_, i) => row(`c${i}`));
+    refresh(rows);
+    const first = rows[510].hash;
+    expect(mounted(first)).toBeNull();
+    const key = begin();
+    walk(key, entries(rows[520].hash, first));
+    expect(finish(key)).toEqual(["selected"]);
+    expect(document.activeElement).toBe(mounted(first));
+    expect(mounted(first)?.tabIndex).toBe(0);
+    expect(elem("scrollContainer").scrollTop).toBeGreaterThan(0);
+    expect(elem("commitDetails")).toBeNull();
+    const index = mountedHashes().indexOf(first);
+    expect(mountedHashes().slice(index - 1, index + 2)).toEqual(ids(rows.slice(509, 512)));
+  });
+  // Case: TC-841
+  it("uses eligible rows already shown by the target graph", () => {
+    setFilter("authorSelect", "Bob");
+    graph([row("pin"), ...baseRows], { fileRowEvidence: { kind: "unavailable" } });
+    const key = begin();
+    walk(key, entries("filtered-out", "old", "pin"));
+    expect(finish(key)).toEqual(["selected"]);
+    expect(cursor()).toBe("pin");
+    expect(posts("probeWorktreeHistory")).toEqual([]);
+  });
+  // Case: TC-842
+  it("waits for the target graph without discarding its base", () => {
+    dispatch({ command: "selectRepo", repo: other });
+    branches();
+    graph([row("other")]);
+    const target = begin();
+    expect(posts("worktreeHistoryApplied")).toEqual([]);
+    branches();
+    graph();
+    expect(last("worktreeHistoryApplied")).toMatchObject(target);
+    walk(target, entries("base"));
+    expect(cursor()).toBe("base");
+    const reused = begin({ refresh: true });
+    expect(posts("worktreeHistoryApplied")).toHaveLength(1);
+    branches();
+    graph();
+    expect(last("worktreeHistoryApplied")).toMatchObject(reused);
+    walk(reused, entries("old"));
+    expect(finish(reused)).toEqual(["selected"]);
+  });
+  // Case: TC-843
+  it("respects newer input editor and dialog focus", () => {
+    const input = document.createElement("input");
+    document.body.append(input);
+    const local = begin();
+    input.focus();
+    walk(local, entries("old"));
+    expect(document.activeElement).toBe(input);
+    expect(finish(local)).toEqual(["selected"]);
+    mounted("old")!.focus();
+    const delayed = begin();
+    walk(delayed, entries("winner"));
+    dispatch({ command: "worktreeHistoryFocusLost", ...delayed });
+    found(delayed, 19901);
+    expect(elem("dialogAction")).toBeNull();
+    expect(finish(delayed)).toEqual(["cancelled"]);
+    expect(cursor()).toBe("old");
+  });
+  // Case: TC-844
+  it("invalidates pending entry on manual navigation or a new lookup", () => {
+    const first = begin();
+    const second = begin();
+    walk(first, null);
+    walk(second, entries("old"));
+    expect(cursor()).toBe("old");
+    for (const action of ["row", "find", "revoke"]) {
+      const key = begin();
+      if (action === "row") mounted("base")!.click();
+      else if (action === "find") elem("searchBtn").click();
+      else dispatch({ command: "revokeWorktreeHistory", ...key });
+      walk(key, null);
+      expect(finish(key)).toEqual([]);
+      expect(elem("statusNotice").textContent).not.toContain("Could not load");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }
+  });
+  // Case: TC-845
+  it("extends the current query through ordinary position 925", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => row(`r${i}`));
+    refresh(rows);
+    const key = transfer();
+    expect(last("applyWorktreeHistory").depth).toBe(1025);
+    expect(elem("dialogAction")).toBeNull();
+    stage(key, [...rows, row("winner")]);
+    expect(finish(key)).toEqual(["selected"]);
+    expect(cursor()).toBe("winner");
+    expect(state().maxCommits).toBe(300);
+  });
+  // Case: TC-846
+  it.each(["filters", "detached", "both"])(
+    "discloses the exact temporary query for each reveal",
+    (offer) => {
+      if (offer !== "detached") {
+        remote();
+        branches();
+        graph();
+      }
+      const key = begin({ branchRef: offer === "filters" ? "refs/heads/main" : null });
+      walk(key, entries("winner"));
+      const exhausted = offer === "both" ? 3 : 1;
+      for (let i = 0; i < exhausted; i++) probeReply(key, { kind: "end" });
+      found(key, null);
+      expect(elem("dialog").textContent).toContain(
+        messages[`fileHistory.reveal.${offer}`].replace("{0}", filename)
+      );
+      const q = last("probeWorktreeHistory").input.query;
+      expect(q.extraStarts).toEqual(offer === "filters" ? [] : ["tip"]);
+      elem("dialogAction").click();
+      stage(key);
+      expect(finish(key)).toEqual(["selected"]);
+      expect(cursor()).toBe("winner");
+      expect(mountedHashes()).toEqual(ids(newRows));
+    }
+  );
+  // Case: TC-847
+  it.each([
+    [19900, false],
+    [19901, true],
+    [19901, false]
+  ] as const)("shows one depth prompt only above the threshold", (position, dismiss) => {
+    const key = transfer(position);
+    if (position === 19901) {
+      expect(elem("dialog").textContent).toContain("20,001");
+      if (dismiss) {
+        elem("dialogDismiss").click();
+        expect(finish(key)).toEqual(["cancelled"]);
+        expect(mountedHashes()).toEqual(ids(baseRows));
+        return;
+      }
+      elem("dialogAction").click();
+    } else expect(elem("dialogAction")).toBeNull();
+    expect(last("applyWorktreeHistory").depth).toBe(position + 100);
+    stage(key);
+    expect(finish(key)).toEqual(["selected"]);
+  });
+  // Case: TC-847
+  it("preserves the active file when depth consent is declined after accepting a reveal", () => {
+    const a = begin();
+    walk(a, entries("base"));
+    open("base");
+    elem("scrollContainer").scrollTop = 90;
+    mounted("base")!.focus();
+    const b = begin({ branchRef: null });
+    walk(b, entries("winner"));
+    probeReply(b, { kind: "end" });
+    found(b, 19901);
+    expect(elem("dialog").textContent).toContain("detached history");
+    elem("dialogAction").click();
+    expect(elem("dialog").textContent).toContain("20,001");
+    elem("dialogDismiss").click();
+    expect(finish(b)).toEqual(["cancelled"]);
+    expect(cursor()).toBe("base");
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(elem("commitDetails").textContent).toContain("details of base");
+    expect(elem("scrollContainer").scrollTop).toBe(90);
+    expect(posts("applyWorktreeHistory")).toEqual([]);
+  });
+  // Case: TC-848
+  it("reports distinct walk and probe outcomes", () => {
+    for (const [kind, message] of [
+      ["null", "lookupFailed"],
+      ["empty", "empty"],
+      ["end", "noDisplayableMatch"],
+      ["error", "lookupFailed"],
+      ["changed", "graphChanged"],
+      ["cancelled", ""]
+    ]) {
+      const key = begin();
+      walk(key, kind === "null" ? null : kind === "empty" ? [] : entries("winner"));
+      if (kind !== "null" && kind !== "empty")
+        probeReply(key, { kind: kind as "end" | "error" | "cancelled" | "changed" });
+      expect(finish(key), kind).toEqual(["cancelled"]);
+      expect(elem("statusNotice").textContent).toBe(
+        message ? messages[`fileHistory.${message}`].replace("{0}", filename) : ""
+      );
+      expect(elem("dialogAction")).toBeNull();
+    }
+  });
+  // Case: TC-848
+  it("refreshes legacy row evidence and waits for a pending target graph", () => {
+    refresh(baseRows, { fileRowEvidence: undefined });
+    const key = begin();
+    walk(key, entries("winner"));
+    expect(posts("probeWorktreeHistory")).toEqual([]);
+    expect(elem("dialogAction")).toBeNull();
+    graph(baseRows, { fileRowEvidence: { kind: "unavailable" } });
+    expect(finish(key)).toEqual(["cancelled"]);
+    expect(elem("statusNotice").textContent).toContain("Could not load");
+    const b = begin({ refresh: true });
+    walk(b, entries("winner"));
+    expect(posts("probeWorktreeHistory")).toEqual([]);
+    branches();
+    graph();
+    walk(b, entries("winner"));
+    expect(posts("probeWorktreeHistory")).toHaveLength(1);
+  });
+  // Case: TC-849
+  it("retains an owned modal across a compatible repaint", () => {
+    const first = transfer(19901);
+    const action = elem("dialogAction");
+    refresh();
+    expect(elem("dialogAction")).toBe(action);
+    const newer = begin();
+    walk(newer, entries("winner"));
+    found(newer, 19901);
+    const owned = elem("dialogAction");
+    dispatch({ command: "revokeWorktreeHistory", ...first });
+    expect(elem("dialogAction")).toBe(owned);
+    owned.click();
+    stage(newer);
+    expect(finish(newer)).toEqual(["selected"]);
+  });
+  // Case: TC-850
+  it("completes once through coalesced and duplicate graph loads", () => {
+    const key = transfer();
+    dispatch({ command: "refresh" });
+    stage(key);
+    expect(finish(key)).toEqual([]);
+    branches();
+    graph();
+    stage(key);
+    stage(key);
+    expect(finish(key)).toEqual(["selected"]);
+    expect(cursor()).toBe("pin");
+  });
+  // Case: TC-851
+  it.each(["error", "missing", "mount"])(
+    "preserves the pre-attempt view when a staged destination fails",
+    (failure) => {
+      const a = begin();
+      walk(a, entries("base"));
+      const before = state();
+      const key = transfer();
+      if (failure === "mount") {
+        const actual = document.querySelectorAll.bind(document);
+        vi.spyOn(document, "querySelectorAll").mockImplementation((selector: string) =>
+          selector === ".commit[data-hash]" && mounted("winner")
+            ? actual("tr.nonexistent")
+            : actual(selector)
+        );
+      }
+      stage(
+        key,
+        failure === "missing" ? [row("unrelated")] : newRows,
+        failure === "error" ? "error" : "ready"
+      );
+      if (failure === "mount") vi.mocked(document.querySelectorAll).mockRestore();
+      expect(finish(key)).toEqual(["cancelled"]);
+      expect(cursor()).toBe("base");
+      expect(mountedHashes()).toEqual(ids(baseRows));
+      expect(state().maxCommits).toBe(before.maxCommits);
+    }
+  );
+  // Case: TC-852
+  it("displays file labels as text in worktree prompts", () => {
+    const name = "<b id='untrusted'>file</b>";
+    let key = begin({ filePath: name });
+    walk(key, null);
+    expect(elem("statusNotice").textContent).toContain(name);
+    expect(elem("untrusted")).toBeNull();
+    key = begin({ filePath: name, branchRef: null });
+    walk(key, entries("winner"));
+    probeReply(key, { kind: "end" });
+    found(key, null);
+    expect(elem("dialog").textContent).toContain(name);
+    expect(elem("untrusted")).toBeNull();
+  });
+});
+
+describe("returning from a temporary file history graph", () => {
+  // Case: TC-853
+  it("paginates the active union and restores with two escapes", () => {
+    const key = fullTemp();
+    elem("loadMoreCommitsBtn").click();
+    expect(last("loadCommits")).toMatchObject({ extraStarts: ["tip"], maxCommits: 400 });
+    graph([...newRows, row("older")]);
+    refresh([...newRows, row("older")]);
+    expect(last("loadCommits").extraStarts).toEqual(["tip"]);
+    expect(cursor()).toBe("pin");
+    open("winner");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(elem("commitDetails")).toBeNull();
+    expect(cursor()).toBe("winner");
+    document.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    restore();
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(state().maxCommits).toBe(300);
+    expect(
+      posts("worktreeHistoryViewAction").filter(
+        (m) => m.invocationId === key.invocationId && m.action === "leave"
+      )
+    ).toHaveLength(1);
+  });
+  // Case: TC-854
+  it("restores target scroll and details after a depth-only entry", () => {
+    mounted("base")!.focus();
+    open("base");
+    elem("scrollContainer").scrollTop = 75;
+    const decline = transfer(19901);
+    elem("dialogDismiss").click();
+    expect(finish(decline)).toEqual(["cancelled"]);
+    expect(elem("commitDetails").textContent).toContain("details of base");
+    expect(elem("scrollContainer").scrollTop).toBe(75);
+    mounted("base")!.focus();
+    const key = transfer();
+    stage(key);
+    exit();
+    restore();
+    expect(state()).toMatchObject({
+      maxCommits: 300,
+      rowTarget: { hash: "base" },
+      scrollTop: 75,
+      expandedCommit: { hash: "base" }
+    });
+    expect(elem("commitDetails").textContent).toContain("details of base");
+  });
+  // Case: TC-855
+  it.each(["success", "failure", "exit"])(
+    "exits anchored replacements before restoring the temporary base",
+    (outcome) => {
+      fullTemp();
+      open("winner");
+      elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
+      const req = last("fileHistory");
+      expect(req).toMatchObject({ anchorHash: "winner", filePath: "b.txt" });
+      if (outcome === "exit") exit();
+      dispatch({ ...req, entries: outcome === "failure" ? null : entries("winner") });
+      if (outcome !== "exit") {
+        expect(elem("fileHistoryPath").textContent).toContain(
+          outcome === "success" ? "b.txt" : filename
+        );
+        if (outcome === "failure") elem("dialogDismiss").click();
+        exit();
+      }
+      restore();
+      expect(mountedHashes()).toEqual(ids(baseRows));
+      expect(cursor()).toBeUndefined();
+      expect(posts("worktreeHistoryViewAction").filter((m) => m.action === "leave")).toHaveLength(
+        1
+      );
+    }
+  );
+  // Case: TC-856
+  it.each(["branch", "author", "remote", "cancel"])(
+    "preserves untouched base controls for each committed edit",
+    (control) => {
+      filtered();
+      mounted("base")!.focus();
+      const original = last("loadCommits");
+      expect(original).toMatchObject({
+        branches: ["main"],
+        authors: ["Bob"],
+        showRemoteBranches: false
+      });
+      const key = begin();
+      walk(key, entries("winner"));
+      probeReply(key, { kind: "end" });
+      found(key, null);
+      elem("dialogAction").click();
+      stage(key);
+      if (control === "cancel") {
+        setFilter("branchSelect", "side", false);
+        expect(cursor()).toBe("winner");
+        expect(posts("worktreeHistoryViewAction").filter((m) => m.action === "leave")).toEqual([]);
+        return;
+      }
+      if (control === "remote") remote();
+      else
+        setFilter(
+          control === "branch" ? "branchSelect" : "authorSelect",
+          control === "branch" ? "side" : "Alice"
+        );
+      branches();
+      const current = last("loadCommits");
+      expect(current).toMatchObject({
+        maxCommits: 300,
+        branches: control === "branch" ? ["side"] : ["main"],
+        authors: control === "author" ? ["Alice"] : ["Bob"],
+        showRemoteBranches: false
+      });
+      expect(cursor()).toBeUndefined();
+    }
+  );
+  // Case: TC-857
+  it("completes cleanup before Find and rejects a stale repository restore", () => {
+    fullTemp();
+    elem("searchBtn").click();
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    const oldRequest = last("loadBranches");
+    dispatch({ command: "selectRepo", repo: other });
+    branches();
+    graph([row("other-only")]);
+    dispatch({
+      command: "loadBranches",
+      requestId: oldRequest.requestId,
+      branches: ["stale"],
+      head: "stale",
+      isRepo: true,
+      hard: true
+    });
+    expect(mountedHashes()).toEqual(["other-only"]);
+    expect(state()).toMatchObject({ currentRepo: other, commitHead: "other-only" });
+  });
+  // Case: TC-858
+  it.each([
+    ["single", true],
+    ["single", false],
+    ["comparison", true],
+    ["comparison", false]
+  ] as const)(
+    "reloads changed refs and restores only surviving detail endpoints",
+    (mode, survives) => {
+      if (mode === "single") open("base");
+      else compare();
+      const key = transfer();
+      stage(key);
+      exit();
+      expect(last("loadBranches").repo).toBe(repo);
+      const updated = survives
+        ? [row("new-tip"), ...baseRows]
+        : [row("new-tip"), row(mode === "single" ? "old" : "base")];
+      restore(updated);
+      expect(mountedHashes()).toEqual(ids(updated));
+      if (!survives) {
+        expect(elem("commitDetails")).toBeNull();
+        return;
+      }
+      expect(state().expandedCommit).toMatchObject({
+        hash: "base",
+        compareWithHash: mode === "comparison" ? "old" : null
+      });
+      expect(elem("commitDetails")).not.toBeNull();
+    }
+  );
+  // Case: TC-859
+  it.each(["single", "comparison"])(
+    "reissues loading details with restored graph ownership",
+    (mode) => {
+      if (mode === "single") open("base", true);
+      else compare(true);
+      const oldCompare = posts("compareCommits").at(-1);
+      const key = transfer();
+      stage(key);
+      exit();
+      restore();
+      if (mode === "single") {
+        const current = last("commitDetails");
+        expect(current).toMatchObject({ commitHash: "base", searchKey: { viewId, repo } });
+        dispatch({
+          command: "commitDetails",
+          searchKey: { ...current.searchKey, requestId: -1 },
+          commitDetails: { ...detail("base"), body: "obsolete result" }
+        });
+        expect(elem("commitDetails").textContent).not.toContain("obsolete result");
+        dispatch({
+          command: "commitDetails",
+          searchKey: current.searchKey,
+          commitDetails: detail("base")
+        });
+        expect(elem("commitDetails").textContent).toContain("details of base");
+      } else {
+        const current = last("compareCommits");
+        expect(current.requestId).not.toBe(oldCompare!.requestId);
+        dispatch({
+          command: "compareCommits",
+          requestId: oldCompare!.requestId,
+          fromHash: "old",
+          toHash: "base",
+          fileChanges: []
+        });
+        expect(state().expandedCommit?.loading).toBe(true);
+        dispatch({
+          command: "compareCommits",
+          requestId: current.requestId,
+          fromHash: "old",
+          toHash: "base",
+          fileChanges: detail("base").fileChanges
+        });
+        expect(state().expandedCommit?.loading).toBe(false);
+      }
+    }
+  );
+  // Case: TC-860
+  it("persists only the base through close and document recreation", async () => {
+    const before = state(),
+      key = transfer();
+    stage(key);
+    const projected = state();
+    exit();
+    for (const snapshot of [projected, state()]) {
+      expect(snapshot).toMatchObject({
+        commits: before.commits,
+        commitHead: before.commitHead,
+        gitBranches: before.gitBranches,
+        selectedBranches: before.selectedBranches,
+        selectedAuthors: before.selectedAuthors,
+        maxCommits: before.maxCommits,
+        moreCommitsAvailable: before.moreCommitsAvailable
+      });
+      expect(snapshot).not.toHaveProperty("extraStarts");
+      expect(snapshot).not.toHaveProperty("invocationId");
+    }
+    await boot(projected);
+    branches();
+    graph();
+    walk(key, entries("base"));
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(cursor()).toBeUndefined();
+  });
+  // Case: TC-861
+  it("retains the compatible worktree history across hide and show", () => {
+    fullTemp();
+    const applied = posts("worktreeHistoryApplied").length;
+    dispatch({ command: "refresh", resume: true });
+    branches();
+    expect(last("loadCommits").extraStarts).toEqual(["tip"]);
+    graph(newRows);
+    expect(cursor()).toBe("pin");
+    expect(posts("worktreeHistoryApplied")).toHaveLength(applied);
+    expect(posts("worktreeHistoryViewAction").filter((m) => m.action === "leave")).toEqual([]);
+  });
+});

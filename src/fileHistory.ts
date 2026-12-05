@@ -9,11 +9,15 @@ const LINE_SEPARATOR = "\n";
 const PATHSPEC_SEPARATOR = "--";
 const EXCLUDE_REVISION_PREFIX = "^";
 const RECORD_FORMAT_ARG = "--format=%x1e%H%x00%P%x00";
-const LOG_DIFF_ARGS = ["--name-status", "--find-renames", "--diff-filter=AMDR", "-z"];
+const LOG_DIFF_ARGS = ["--name-status", "--find-renames"];
+const HISTORY_DIFF_FILTER = "--diff-filter=AMDR";
+const WORKTREE_LINEAGE_DIFF_FILTER = "--diff-filter=AMDRC";
 const STATUS_ADDED = "A";
 const STATUS_MODIFIED = "M";
 const STATUS_DELETED = "D";
 const STATUS_RENAMED = "R";
+const STATUS_COPIED = "C";
+const COPY_STATUS_PATTERN = /^C(?:0\d{2}|100)$/;
 const RENAME_STATUS_PATTERN = /^R\d{3}$/;
 const MERGE_PARENT_MINIMUM = 2;
 const PATH_SEPARATOR = "/";
@@ -88,7 +92,11 @@ export function normalizeFileHistoryPath(filePath: string): string | null {
   return normalized;
 }
 
-export function buildLineageQueryArgs(anchorHash: string, requestedPath: string): string[] {
+export function buildLineageQueryArgs(
+  anchorHash: string,
+  requestedPath: string,
+  copyBirths = false
+): string[] {
   return [
     "--literal-pathspecs",
     "log",
@@ -96,6 +104,8 @@ export function buildLineageQueryArgs(anchorHash: string, requestedPath: string)
     "--follow",
     RECORD_FORMAT_ARG,
     ...LOG_DIFF_ARGS,
+    copyBirths ? WORKTREE_LINEAGE_DIFF_FILTER : HISTORY_DIFF_FILTER,
+    "-z",
     anchorHash,
     PATHSPEC_SEPARATOR,
     requestedPath
@@ -119,6 +129,8 @@ export function buildMergeQueryArgs(
     "--diff-merges=separate",
     RECORD_FORMAT_ARG,
     ...LOG_DIFF_ARGS,
+    HISTORY_DIFF_FILTER,
+    "-z",
     ...range,
     PATHSPEC_SEPARATOR,
     ...historicalPaths
@@ -144,7 +156,10 @@ function toSinglePathStatus(status: string): FileHistoryChangeType | null {
   return null;
 }
 
-function parseRecordEntries(entryFields: readonly string[]): FileHistoryRecordEntry[] | null {
+function parseRecordEntries(
+  entryFields: readonly string[],
+  copyBirths: boolean
+): FileHistoryRecordEntry[] | null {
   if (entryFields.length === 0 || !entryFields[0].startsWith(ENTRIES_LEAD)) return null;
   const tokens = [entryFields[0].substring(ENTRIES_LEAD.length), ...entryFields.slice(1)];
   const entries: FileHistoryRecordEntry[] = [];
@@ -157,13 +172,22 @@ function parseRecordEntries(entryFields: readonly string[]): FileHistoryRecordEn
       if (path === undefined || path === "") return null;
       entries.push({ status: singlePathStatus, oldPath: path, newPath: path });
       index += 2;
-    } else if (RENAME_STATUS_PATTERN.test(status)) {
+    } else if (
+      RENAME_STATUS_PATTERN.test(status) ||
+      (copyBirths && COPY_STATUS_PATTERN.test(status))
+    ) {
       const oldPath = tokens[index + 1];
       const newPath = tokens[index + 2];
       if (oldPath === undefined || oldPath === "" || newPath === undefined || newPath === "") {
         return null;
       }
-      entries.push({ status: STATUS_RENAMED, oldPath, newPath });
+      // --follow can infer a copy even with --find-renames. The destination starts a
+      // new file, so its history ends here before Git continues into the copy source.
+      entries.push(
+        status.startsWith(STATUS_COPIED)
+          ? { status: STATUS_ADDED, oldPath: newPath, newPath }
+          : { status: STATUS_RENAMED, oldPath, newPath }
+      );
       index += 3;
     } else {
       return null;
@@ -172,7 +196,7 @@ function parseRecordEntries(entryFields: readonly string[]): FileHistoryRecordEn
   return entries;
 }
 
-function parseRecord(rawRecord: string): FileHistoryRecord | null {
+function parseRecord(rawRecord: string, copyBirths: boolean): FileHistoryRecord | null {
   const fields = rawRecord.split(FIELD_SEPARATOR);
   if (fields.length < RECORD_FIELD_MINIMUM) return null;
   if (fields[RECORD_FIELD.EMPTY] !== "" || fields[fields.length - 1] !== "") return null;
@@ -182,7 +206,7 @@ function parseRecord(rawRecord: string): FileHistoryRecord | null {
   if (!isValidCommitHash(hash) || !parentHashes.every((parent) => isValidCommitHash(parent))) {
     return null;
   }
-  const entries = parseRecordEntries(fields.slice(RECORD_FIELD.ENTRIES_START, -1));
+  const entries = parseRecordEntries(fields.slice(RECORD_FIELD.ENTRIES_START, -1), copyBirths);
   if (entries === null) return null;
   return { hash, parentHashes, entries };
 }
@@ -193,12 +217,15 @@ function parseRecord(rawRecord: string): FileHistoryRecord | null {
  * `--diff-merges=separate`) are folded into one group in output order. Any
  * malformed record makes the whole result null (no partial results).
  */
-export function parseFileHistoryRecords(stdout: string): FileHistoryRecordGroup[] | null {
+export function parseFileHistoryRecords(
+  stdout: string,
+  copyBirths = false
+): FileHistoryRecordGroup[] | null {
   if (stdout === "") return [];
   if (!stdout.startsWith(RECORD_SEPARATOR)) return null;
   const groups: FileHistoryRecordGroup[] = [];
   for (const rawRecord of stdout.split(RECORD_SEPARATOR).slice(1)) {
-    const record = parseRecord(rawRecord);
+    const record = parseRecord(rawRecord, copyBirths);
     if (record === null) return null;
     const lastIndex = groups.length - 1;
     const last = lastIndex >= 0 ? groups[lastIndex] : null;

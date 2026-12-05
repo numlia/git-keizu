@@ -1,4 +1,6 @@
 // Generated from docs/testing/perspectives/src/extension-test.md.
+import { readFileSync } from "node:fs";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type RegisteredCommandHandler = (...args: unknown[]) => unknown;
@@ -26,7 +28,21 @@ const mocks = vi.hoisted(() => {
   class MockUri {
     fsPath: string;
 
-    constructor(fsPath: string) {
+    get path(): string {
+      return this.fsPath;
+    }
+    with(parts: { scheme?: string; authority?: string }) {
+      return new MockUri(
+        this.fsPath,
+        parts.scheme ?? this.scheme,
+        parts.authority ?? this.authority
+      );
+    }
+    constructor(
+      fsPath: string,
+      readonly scheme = "file",
+      readonly authority = ""
+    ) {
       this.fsPath = fsPath;
     }
 
@@ -55,6 +71,7 @@ const mocks = vi.hoisted(() => {
   };
   const extensionStateInstance = { label: "extension-state" };
   const dataSourceInstance = {
+    resolveWorktreeFile: vi.fn(),
     generateGitCommandFormats: vi.fn(),
     label: "data-source",
     registerGitPath: vi.fn()
@@ -120,6 +137,7 @@ const mocks = vi.hoisted(() => {
   const notifyWorktreePathChanged = vi.fn();
   const gitKeizuViewModule = {
     GitKeizuView: {
+      showFileHistory: vi.fn((read: () => unknown) => read()),
       createOrShow,
       currentPanel: undefined as
         | {
@@ -212,10 +230,23 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("vscode", () => ({
   Uri: mocks.MockUri,
+  env: { remoteName: "ssh", language: "en" },
+  ExtensionKind: { Workspace: 2 },
+  ViewColumn: { Active: 1, Beside: 2 },
+  l10n: { t: (message: string) => message },
   commands: {
     registerCommand: mocks.registerCommand
   },
   window: {
+    activeTextEditor: undefined,
+    showInformationMessage: vi.fn(),
+    onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidChangeWindowState: vi.fn(() => ({ dispose: vi.fn() })),
+    tabGroups: {
+      activeTabGroup: { activeTab: null },
+      onDidChangeTabs: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidChangeTabGroups: vi.fn(() => ({ dispose: vi.fn() }))
+    },
     createOutputChannel: mocks.createOutputChannel
   },
   workspace: {
@@ -1239,5 +1270,151 @@ describe("extension", () => {
       expect(mocks.registerCommand).toHaveBeenCalledTimes(registerCommandCallCountAfterActivate);
       expect(mocks.outputChannel.appendLine).toHaveBeenCalledTimes(logCallCountAfterActivate);
     });
+  });
+});
+
+// @see docs/testing/perspectives/package.json-test.md
+describe("native file history menus", () => {
+  const manifest = JSON.parse(readFileSync("package.json", "utf8")) as {
+    contributes: {
+      commands: { command: string; title: string }[];
+      menus: Record<string, { command: string; when?: string }[]>;
+    };
+  };
+  const { menus, commands } = manifest.contributes;
+  const adapters = [EDITOR_HISTORY_COMMAND, EXPLORER_HISTORY_COMMAND];
+  // Case: TC-044
+  it("exposes file history in the two eligible file menus", () => {
+    expect(menus["editor/context"].filter((m) => adapters.includes(m.command))).toEqual([
+      {
+        command: adapters[0],
+        when: "resourceScheme == file || resourceScheme == vscode-remote",
+        group: "navigation"
+      }
+    ]);
+    expect(menus["explorer/context"].filter((m) => adapters.includes(m.command))).toEqual([
+      {
+        command: adapters[1],
+        when: "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
+        group: "navigation"
+      }
+    ]);
+  });
+  // Case: TC-045
+  it("localizes both adapters with the shared file history title", () => {
+    for (const [path, title] of [
+      ["package.nls.json", "Show File History in Git Keizu"],
+      ["package.nls.ja.json", "Git Keizu でファイル履歴を表示"]
+    ]) {
+      const translations = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
+      for (const command of adapters) {
+        const key = commands.find((entry) => entry.command === command)!.title;
+        expect(translations[key.slice(1, -1)]).toBe(title);
+      }
+    }
+  });
+  // Case: TC-046
+  it("keeps file menu adapters out of the graph command palette", () => {
+    for (const command of adapters)
+      expect(menus.commandPalette).toContainEqual({ command, when: "false" });
+    expect(menus.commandPalette.find((m) => m.command === VIEW_COMMAND)).toBeUndefined();
+    expect(menus["scm/title"]).toContainEqual(expect.objectContaining({ command: VIEW_COMMAND }));
+    expect(commands.find((m) => m.command === VIEW_COMMAND)?.title).toBeTruthy();
+  });
+});
+// @see docs/testing/perspectives/src/extension-test.md
+describe("file history command resources", () => {
+  const active = vscode.Uri.file("/repo/active");
+  function activeEditor(uri?: vscode.Uri) {
+    Object.defineProperty(vscode.window, "activeTextEditor", {
+      configurable: true,
+      value: uri ? { document: { uri } } : undefined
+    });
+  }
+  beforeEach(async () => {
+    resetMockState();
+    activeEditor(active);
+    await activateExtension(
+      Object.assign(createMockContext(), {
+        extension: { extensionKind: 2 },
+        extensionUri: { scheme: "vscode-remote", authority: "ssh+mine" }
+      })
+    );
+  });
+  async function routeToHost(): Promise<void> {
+    const actual =
+      await vi.importActual<typeof import("../../src/gitGraphView")>("../../src/gitGraphView");
+    mocks.gitKeizuViewModule.GitKeizuView.showFileHistory.mockImplementationOnce(
+      (...args: Parameters<typeof actual.GitKeizuView.showFileHistory>) =>
+        actual.GitKeizuView.showFileHistory(...args)
+    );
+  }
+  // Case: TC-043
+  it("forwards the supplied editor resource", () => {
+    const clicked = vscode.Uri.file("/repo/clicked");
+    expect(getRegisteredCommandHandler(EDITOR_HISTORY_COMMAND)(clicked)).toBe(clicked);
+    expect(mocks.gitKeizuViewModule.GitKeizuView.showFileHistory).toHaveBeenCalledOnce();
+  });
+  // Case: TC-044
+  it("uses the active document only for an omitted editor argument", () => {
+    const command = getRegisteredCommandHandler(EDITOR_HISTORY_COMMAND);
+    expect(command()).toBe(active);
+    activeEditor();
+    expect(command()).toBeUndefined();
+  });
+  // Case: TC-045
+  it("uses the primary Explorer resource in a multi-selection", () => {
+    const clicked = vscode.Uri.file("/repo/clicked");
+    expect(getRegisteredCommandHandler(EXPLORER_HISTORY_COMMAND)(clicked, [active, clicked])).toBe(
+      clicked
+    );
+    expect(mocks.gitKeizuViewModule.GitKeizuView.showFileHistory).toHaveBeenCalledOnce();
+  });
+  // Case: TC-047
+  it("accepts only remote resources mapped to the current host", async () => {
+    const uri = vscode.Uri.file("/repo/file");
+    mocks.dataSourceInstance.resolveWorktreeFile.mockResolvedValue({
+      kind: "absent",
+      filePath: "file"
+    });
+    for (const resource of [
+      uri.with({ scheme: "vscode-remote", authority: "ssh+mine" }),
+      uri.with({ scheme: "vscode-remote", authority: "ssh+foreign" }),
+      vscode.Uri.file("relative").with({ scheme: "vscode-remote", authority: "ssh+mine" })
+    ]) {
+      await routeToHost();
+      await getRegisteredCommandHandler(EXPLORER_HISTORY_COMMAND)(resource);
+    }
+    expect(mocks.dataSourceInstance.resolveWorktreeFile).toHaveBeenCalledExactlyOnceWith(
+      "/repo/file",
+      expect.any(AbortSignal)
+    );
+    expect(mocks.createOrShow).not.toHaveBeenCalled();
+  });
+  // Case: TC-046
+  it("rejects invalid direct gestures without falling back", async () => {
+    await routeToHost();
+    await getRegisteredCommandHandler(EXPLORER_HISTORY_COMMAND)();
+    for (const id of [EDITOR_HISTORY_COMMAND, EXPLORER_HISTORY_COMMAND]) {
+      for (const invalid of [
+        null,
+        undefined,
+        {},
+        vscode.Uri.file("/r/virtual").with({ scheme: "untitled" })
+      ]) {
+        await routeToHost();
+        await getRegisteredCommandHandler(id)(invalid);
+      }
+    }
+    expect(mocks.dataSourceInstance.resolveWorktreeFile).not.toHaveBeenCalled();
+    mocks.dataSourceInstance.resolveWorktreeFile.mockResolvedValueOnce({ kind: "ineligible" });
+    await routeToHost();
+    await getRegisteredCommandHandler(EDITOR_HISTORY_COMMAND)(vscode.Uri.file("/folder"));
+    expect(mocks.dataSourceInstance.resolveWorktreeFile).toHaveBeenCalledExactlyOnceWith(
+      "/folder",
+      expect.any(AbortSignal)
+    );
+    expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(10);
+    expect(mocks.createOrShow).not.toHaveBeenCalled();
   });
 });
