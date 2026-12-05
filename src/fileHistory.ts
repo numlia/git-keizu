@@ -126,6 +126,7 @@ export function buildMergeQueryArgs(
     "log",
     "--topo-order",
     "--merges",
+    "--full-history",
     "--diff-merges=separate",
     RECORD_FORMAT_ARG,
     ...LOG_DIFF_ARGS,

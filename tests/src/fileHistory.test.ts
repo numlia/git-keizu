@@ -242,6 +242,7 @@ describe("buildLineageQueryArgs / buildMergeQueryArgs / buildAncestryQueryArgs (
       "log",
       "--topo-order",
       "--merges",
+      "--full-history",
       "--diff-merges=separate",
       "--format=%x1e%H%x00%P%x00",
       "--name-status",
