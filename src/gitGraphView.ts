@@ -17,12 +17,16 @@ import type { SavedDiffFileSystem } from "./savedDiffFileSystem";
 import {
   type CheckoutBranchResult,
   type EntryKey,
+  type FileGraphQuery,
   type FileHistoryEntry,
   type FileResolution,
   type GitCommandStatus,
   GitFileChangeType,
   GitKeizuViewState,
   GitRepoSet,
+  type ProbeInput,
+  type ProbeResult,
+  projectHistoryDepth,
   type RequestCancelHistorySearch,
   type RequestLoadBranches,
   RequestMessage,
@@ -37,6 +41,7 @@ import {
   type SearchOwner,
   UNCOMMITTED_CHANGES_HASH,
   type WorktreeFile,
+  type WorktreeHistoryEvent,
   type WorktreeHistoryRequest,
   WorktreePathViewState
 } from "./types";
@@ -95,10 +100,53 @@ interface WorktreeLaunch {
   id: string;
   controller: AbortController;
   closeCount: number;
-  phase: "resolving" | "opening" | "bound" | "walking" | "entries";
+  phase:
+    | "resolving"
+    | "opening"
+    | "bound"
+    | "walking"
+    | "entries"
+    | "probing"
+    | "found"
+    | "applying"
+    | "ready"
+    | "ended";
   file?: WorktreeFile;
   key?: EntryKey;
   entries?: FileHistoryEntry[] | null;
+  serial: number;
+  proof?: { found: Extract<ProbeResult, { kind: "found" }>; depth: number };
+}
+
+function validFileProbe(
+  input: ProbeInput,
+  file: WorktreeFile,
+  activeStarts: readonly string[]
+): boolean {
+  const query = input?.query;
+  if (!query || query.repo !== file.repo || !Array.isArray(query.extraStarts)) return false;
+  const allowed = new Set(activeStarts);
+  if (file.branchRef === null) allowed.add(file.originHash);
+  const prefix = input.prefix;
+  return (
+    Number.isSafeInteger(input.depth) &&
+    input.depth >= MIN_COMMIT_LOAD_COUNT &&
+    typeof query.showRemoteBranches === "boolean" &&
+    Object.prototype.hasOwnProperty.call(COMMIT_ORDER_FLAGS, query.commitOrdering) &&
+    Array.isArray(query.branches) &&
+    query.branches.every((branch) => typeof branch === "string") &&
+    Array.isArray(query.authors) &&
+    query.authors.every((author) => typeof author === "string" && !author.includes("\0")) &&
+    query.extraStarts.every((start) => allowed.has(start)) &&
+    query.extraStarts.length === new Set(query.extraStarts).size &&
+    ((prefix === null && input.appliedRows === null) ||
+      (prefix?.kind === "verified" &&
+        typeof prefix.snapshot === "string" &&
+        Array.isArray(prefix.hashes) &&
+        prefix.hashes.length <= input.depth &&
+        input.appliedRows?.kind === "verified" &&
+        typeof input.appliedRows.snapshot === "string"))
+  );
 }
 
 function worktreeResourcePath(resource: unknown, context: vscode.ExtensionContext): string | null {
@@ -171,9 +219,10 @@ export class GitKeizuView {
   private currentRepo: string | null = null;
   private viewId?: string;
   private historyReady = false;
+  private historyLoadIncrement = MIN_COMMIT_LOAD_COUNT;
   private selection?: RequestLoadBranches;
   private watchedRepo: string | null = null;
-  private activeWorktree?: { key: EntryKey; file: WorktreeFile };
+  private activeWorktree?: { key: EntryKey; starts: string[] };
   private searchGeneration = 0;
   private search?: {
     owner: SearchOwner;
@@ -197,6 +246,7 @@ export class GitKeizuView {
     const launch: WorktreeLaunch = {
       id: crypto.randomUUID(),
       controller: new AbortController(),
+      serial: 0,
       closeCount: GitKeizuView.panelCloseCount,
       phase: "resolving"
     };
@@ -321,6 +371,13 @@ export class GitKeizuView {
     };
     launch.key = key;
     launch.phase = "bound";
+    const focusListener = vscode.window.onDidChangeWindowState((state) => {
+      if (!state.focused && GitKeizuView.launch === launch)
+        this.sendMessage({ command: "worktreeHistoryFocusLost", ...key });
+    });
+    launch.controller.signal.addEventListener("abort", () => focusListener.dispose(), {
+      once: true
+    });
     this.sendMessage({
       command: "beginWorktreeHistory",
       ...key,
@@ -349,11 +406,72 @@ export class GitKeizuView {
     const { key, file } = launch;
     if (msg.command === "finishWorktreeHistory") {
       if (msg.outcome === "selected") {
-        if (launch.phase !== "entries") return;
-        this.activeWorktree = { key, file };
+        if (launch.phase !== "ready" && (launch.phase !== "entries" || launch.serial !== 0)) return;
+        const starts = launch.proof?.found.query.extraStarts ?? this.worktreeStarts(file.repo);
+        this.activeWorktree = { key, starts };
       }
       GitKeizuView.launch = undefined;
       launch.controller.abort();
+      return;
+    }
+    if (msg.command === "probeWorktreeHistory" || msg.command === "applyWorktreeHistory") {
+      if (msg.serial !== launch.serial + 1 || !Number.isSafeInteger(msg.serial)) return;
+      if (msg.command === "probeWorktreeHistory") {
+        if (
+          launch.phase !== "entries" ||
+          !launch.entries?.length ||
+          !validFileProbe(msg.input, file, this.worktreeStarts(file.repo))
+        )
+          return;
+        launch.serial = msg.serial;
+        launch.phase = "probing";
+        let result: ProbeResult;
+        try {
+          result = await this.dataSource.probeFileHistory(
+            msg.input,
+            new Set(launch.entries.map((entry) => entry.hash)),
+            launch.controller.signal
+          );
+        } catch {
+          result = { kind: "error" };
+        }
+        if (GitKeizuView.launch !== launch || this.viewId !== key.viewId) return;
+        if (result.kind === "found") {
+          launch.proof = {
+            found: result,
+            depth: projectHistoryDepth(msg.input.depth, result.position, this.historyLoadIncrement)
+          };
+          launch.phase = "found";
+        } else launch.phase = result.kind === "end" ? "entries" : "ended";
+        this.sendMessage({ command: "worktreeHistoryProbe", ...key, serial: msg.serial, result });
+      } else {
+        const proof = launch.proof;
+        if (
+          (launch.phase !== "found" && launch.phase !== "ready") ||
+          !proof ||
+          msg.proofId !== proof.found.proofId ||
+          msg.depth !== proof.depth ||
+          !Number.isSafeInteger(msg.depth)
+        )
+          return;
+        launch.serial = msg.serial;
+        launch.phase = "applying";
+        const result = await this.stageFileGraph(
+          proof.found.query,
+          msg.proofId,
+          msg.depth,
+          launch.controller.signal
+        );
+        if (GitKeizuView.launch !== launch || this.viewId !== key.viewId) return;
+        launch.phase = result.kind === "ready" ? "ready" : "ended";
+        this.sendMessage({
+          command: "worktreeHistoryGraph",
+          ...key,
+          serial: msg.serial,
+          proofId: msg.proofId,
+          result
+        });
+      }
       return;
     }
     if (launch.phase !== "bound") return;
@@ -378,6 +496,41 @@ export class GitKeizuView {
       entries,
       ...(this.panel.active && vscode.window.state.focused ? { focusGraph: true } : {})
     });
+  }
+
+  private worktreeStarts(repo: string): string[] {
+    return this.activeWorktree?.key.repo === repo ? this.activeWorktree.starts : [];
+  }
+
+  private allowsWorktreeStarts(repo: string, starts?: string[]): boolean {
+    if (starts === undefined) return true;
+    if (!Array.isArray(starts)) return false;
+    const approved = this.worktreeStarts(repo);
+    return (
+      starts.length === 0 ||
+      (starts.length === approved.length && starts.every((start, i) => start === approved[i]))
+    );
+  }
+
+  private async stageFileGraph(
+    query: FileGraphQuery,
+    proofId: string,
+    depth: number,
+    signal: AbortSignal
+  ): Promise<Extract<WorktreeHistoryEvent, { command: "worktreeHistoryGraph" }>["result"]> {
+    try {
+      const branches = await this.dataSource.getBranches(query.repo, query.showRemoteBranches);
+      if (signal.aborted) return { kind: "cancelled" };
+      if (branches.error) return { kind: "error" };
+      if (query.branches.some((branch) => !branches.branches.includes(branch)))
+        return { kind: "changed" };
+      const result = await this.dataSource.materializeFileHistory(proofId, depth, signal);
+      return result.kind === "ready"
+        ? { ...result, branches: { branches: branches.branches, head: branches.head } }
+        : result;
+    } catch {
+      return { kind: signal.aborted ? "cancelled" : "error" };
+    }
   }
 
   public static createOrShow(
@@ -538,6 +691,9 @@ export class GitKeizuView {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.onDidChangeViewState(
       () => {
+        const launch = GitKeizuView.launch;
+        if (!this.panel.active && launch?.key && launch.key.viewId === this.viewId)
+          this.sendMessage({ command: "worktreeHistoryFocusLost", ...launch.key });
         if (this.panel.visible !== this.isPanelVisible) {
           if (this.panel.visible) {
             if (this.canReuseRetainedWebview()) {
@@ -612,6 +768,8 @@ export class GitKeizuView {
         switch (msg.command) {
           case "fileHistoryViewReady":
           case "worktreeHistoryApplied":
+          case "probeWorktreeHistory":
+          case "applyWorktreeHistory":
           case "finishWorktreeHistory":
           case "worktreeHistoryViewAction":
             await this.handleWorktreeHistory(msg);
@@ -785,8 +943,16 @@ export class GitKeizuView {
               await this.loadBranches(msg);
               break;
             case "loadCommits": {
+              const ownsStarts = () =>
+                this.allowsWorktreeStarts(msg.repo, msg.extraStarts) &&
+                (!msg.extraStarts?.length ||
+                  (!!msg.worktreeOwner &&
+                    !!this.activeWorktree &&
+                    sameEntryKey(msg.worktreeOwner, this.activeWorktree.key)));
+              if (!ownsStarts()) break;
               if (msg.pageToken !== undefined) {
                 const page = await this.dataSource.getNextHistoryPage(msg);
+                if (!ownsStarts()) break;
                 if (page !== undefined) {
                   this.sendMessage(page);
                   break;
@@ -801,7 +967,8 @@ export class GitKeizuView {
                   normalizeCommitLoadCount(msg.maxCommits, MIN_COMMIT_LOAD_COUNT),
                   msg.showRemoteBranches,
                   msg.authors,
-                  msg.commitOrdering
+                  msg.commitOrdering,
+                  ...(msg.extraStarts?.length ? [msg.extraStarts] : [])
                 )),
                 hard: msg.hard
               });
@@ -1151,7 +1318,7 @@ export class GitKeizuView {
       if (generation <= this.searchGeneration) return;
       this.cancelSearch();
       this.searchGeneration = generation;
-      if (!validSearchStart(msg)) {
+      if (!validSearchStart(msg) || !this.allowsWorktreeStarts(msg.repo, msg.extraStarts)) {
         this.sendMessage({
           command: "historySearchBatch",
           ...key,
@@ -1306,6 +1473,7 @@ export class GitKeizuView {
       showRecentActions: config.showRecentActions(),
       worktreePath: currentWorktreePathViewState()
     };
+    if (this.viewId === viewId) this.historyLoadIncrement = viewState.loadMoreCommits;
 
     let body,
       numRepos = Object.keys(viewState.repos).length,

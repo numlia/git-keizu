@@ -1,4 +1,4 @@
-import { isWorktreeHistoryMatch, sameEntryKey } from "../src/types";
+import { isWorktreeHistoryMatch, projectHistoryDepth, sameEntryKey } from "../src/types";
 import { BranchCleanupPanel } from "./branchCleanupPanel";
 import { getBranchLabels } from "./branchLabels";
 import { buildCommitContextMenuItems } from "./commitMenu";
@@ -85,7 +85,13 @@ import {
   vscode,
   worktreeCollectionsEqual
 } from "./utils";
-import { WorktreeHistorySession } from "./worktreeHistorySession";
+import {
+  type HistoryQuery,
+  sameHistoryQuery,
+  SEARCH_CONFIRMATION_DEPTH,
+  WorktreeHistorySession,
+  WorktreeReveal
+} from "./worktreeHistorySession";
 import { buildDetachedWorktreeContextMenuItems, getWorktreeLabelName } from "./worktreeMenu";
 import { mainWorktreePath } from "./worktreeSuggestion";
 
@@ -93,8 +99,7 @@ const FLASH_ANIMATION_DURATION_MS = 850;
 const VIEWPORT_BUFFER_ROWS = 8;
 export const MIN_COMMIT_LOAD_COUNT = 1;
 const LOADED_FIND_GENERATION = 0;
-// Full graph reload and repaint timings: docs/testing/history-search-calibration.md.
-export const SEARCH_CONFIRMATION_DEPTH = 20_000;
+export { SEARCH_CONFIRMATION_DEPTH };
 
 export function normalizeCommitLoadCount(value: number, defaultValue: number): number {
   const count = Number.isFinite(value) ? value : defaultValue;
@@ -208,28 +213,21 @@ type SearchMove = {
   phase: "ready" | "confirming" | "loading";
 };
 
-type HistoryQuery = Pick<
-  GG.RequestLoadCommits,
-  "repo" | "branches" | "authors" | "showRemoteBranches" | "commitOrdering" | "extraStarts"
->;
-
-function sameHistoryQuery(a: HistoryQuery, b: HistoryQuery): boolean {
-  return (
-    a.repo === b.repo &&
-    a.showRemoteBranches === b.showRemoteBranches &&
-    a.commitOrdering === b.commitOrdering &&
-    arraysEqual(a.branches, b.branches, (left, right) => left === right) &&
-    arraysEqual(a.authors, b.authors, (left, right) => left === right) &&
-    arraysEqual(a.extraStarts ?? [], b.extraStarts ?? [], (left, right) => left === right)
-  );
-}
-
 interface AppliedHistory {
   query: HistoryQuery;
   requestedCount: number;
   info: GG.SearchHistoryInfo;
   fileRowEvidence?: GG.FileRowEvidence;
   change: "compatible" | "historyChanged" | "unavailable";
+}
+
+function changedHistoryPrefix(before: GG.SearchHistoryInfo, after: GG.SearchHistoryInfo): boolean {
+  return (
+    before.kind === "verified" &&
+    after.kind === "verified" &&
+    (before.snapshot !== after.snapshot ||
+      !before.hashes.every((hash, i) => after.hashes[i] === hash))
+  );
 }
 
 interface WorktreeViewSnapshot {
@@ -467,9 +465,13 @@ class GitKeizuView {
     phase: "graph" | "walking" | "entries";
     entries?: GG.FileHistoryEntry[] | null;
     generation?: number;
+    baseline?: AppliedHistory;
+    checkedRefresh?: boolean;
+    reveal?: WorktreeReveal;
     lostFocus?: boolean;
     focusGraph?: true;
   };
+  private dismissWorktreeConfirmation?: () => void;
   private selectionGeneration = 0;
   private pathHighlight: PathHighlightController;
   private config: Config;
@@ -522,8 +524,23 @@ class GitKeizuView {
   private rowTarget: RowTarget | null = null;
   private readonly keydownListener = (e: KeyboardEvent) => this.handleKeyboardShortcut(e);
   private readonly worktreeBlurListener = () => {
-    if (this.pendingWorktree) this.pendingWorktree = { ...this.pendingWorktree, lostFocus: true };
+    const pending = this.pendingWorktree;
+    if (!pending) return;
+    pending.lostFocus = true;
+    if (this.dismissWorktreeConfirmation) this.stopWorktreeReveal("cancelled");
   };
+  private readonly worktreeFocusListener = (event: FocusEvent) => {
+    if (!this.pendingWorktree || this.inWorktreeHistoryFocusScope()) return;
+    // The confirmation itself takes focus synchronously during showConfirmationDialog.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("#dialog") &&
+      this.showingWorktreeConfirmation
+    )
+      return;
+    this.worktreeBlurListener();
+  };
+  private showingWorktreeConfirmation = false;
   private readonly disposeFocusContext: () => void;
   private viewportResizeObserver?: ResizeObserver;
 
@@ -731,6 +748,7 @@ class GitKeizuView {
     });
     document.addEventListener("keydown", this.keydownListener);
     window.addEventListener("blur", this.worktreeBlurListener);
+    document.addEventListener("focusin", this.worktreeFocusListener, true);
     this.observeWindowSizeChanges();
     this.observeWebviewStyleChanges();
     this.observeWebviewScroll();
@@ -933,7 +951,7 @@ class GitKeizuView {
       this.selectSearchDestination(hash);
       return;
     }
-    const depth = Math.max(this.maxCommits, position + this.config.loadMoreCommits);
+    const depth = projectHistoryDepth(this.maxCommits, position, this.config.loadMoreCommits);
     if (depth > SEARCH_CONFIRMATION_DEPTH && this.approvedSearch !== move.owner) {
       this.confirmSearchMove(move, depth);
       return;
@@ -1208,11 +1226,7 @@ class GitKeizuView {
     const previous = this.getAppliedSearchHistory();
     let change: NonNullable<typeof previous>["change"] = "compatible";
     if (info.kind !== "verified") change = info.kind;
-    else if (
-      previous?.info.kind === "verified" &&
-      (previous.info.snapshot !== info.snapshot ||
-        !previous.info.hashes.every((hash, index) => info.hashes[index] === hash))
-    ) {
+    else if (previous && changedHistoryPrefix(previous.info, info)) {
       change = "historyChanged";
     }
     this.appliedHistory = { query, requestedCount, info, fileRowEvidence, change };
@@ -1318,7 +1332,7 @@ class GitKeizuView {
     }
     this.pathHighlight.onCommitsChanged();
     this.render(local);
-    if (!local)
+    if (!local && !this.pendingWorktree)
       this.announceStatus(
         this.commits.length === 0
           ? t(STATUS_KEY_NO_COMMITS)
@@ -1404,15 +1418,21 @@ class GitKeizuView {
     if (message.command === "beginWorktreeHistory") {
       if (pending && sameEntryKey(message, pending.key)) return;
       if (
+        (this.armedWorktree !== undefined && this.armedWorktree !== message.invocationId) ||
         message.file.repo !== message.repo ||
         message.file.originHash !== message.originHash ||
         !Object.prototype.hasOwnProperty.call(this.gitRepos, message.repo)
       )
         return;
+      if (pending) {
+        this.worktreeSession.cancel(pending.key);
+        this.pendingWorktree = undefined;
+        this.closeWorktreeConfirmation();
+      }
       this.cancelWorktreeRestoration();
       this.armedWorktree = undefined;
       this.fileHistory.cancelPending();
-      this.announceStatus("");
+      this.announceStatus(t("fileHistory.loading"), true);
       const { repo, viewId, invocationId, originHash } = message;
       this.pendingWorktree = {
         file: message.file,
@@ -1441,6 +1461,20 @@ class GitKeizuView {
       this.dismissedWorktree = message.invocationId;
       this.worktreeSession.cancel(pending.key);
       this.pendingWorktree = undefined;
+      this.closeWorktreeConfirmation();
+      this.announceStatus("");
+      return;
+    }
+    if (message.command === "worktreeHistoryFocusLost") {
+      this.worktreeBlurListener();
+      return;
+    }
+    if (message.command === "worktreeHistoryProbe" || message.command === "worktreeHistoryGraph") {
+      if (!pending.reveal) return;
+      if (message.command === "worktreeHistoryProbe")
+        pending.reveal.receiveProbe(message.serial, message.result);
+      else pending.reveal.receiveGraph(message);
+      this.selectLoadedWorktreeHistory();
       return;
     }
     if (pending.phase !== "walking") return;
@@ -1456,15 +1490,30 @@ class GitKeizuView {
   private selectLoadedWorktreeHistory(): void {
     const pending = this.pendingWorktree;
     if (pending?.phase !== "entries" || pending.entries === undefined) return;
+    if (this.activeBranchRequest || this.activeHistoryRequest) return;
+    const applied = this.getAppliedSearchHistory();
     if (
-      pending.key.repo !== this.currentRepo ||
-      pending.generation !== this.historyGeneration ||
-      !this.getAppliedSearchHistory()
+      !applied ||
+      !pending.baseline ||
+      !sameHistoryQuery(pending.baseline.query, applied.query) ||
+      this.appliedGeneration !== this.historyGeneration ||
+      pending.key.repo !== this.currentRepo
     ) {
-      this.finishWorktreeHistory(pending.key, "cancelled");
+      this.stopWorktreeReveal("changed");
       return;
     }
-    if (this.activeBranchRequest || this.activeHistoryRequest) return;
+    const baseline = pending.baseline;
+    if (
+      baseline !== applied &&
+      (changedHistoryPrefix(baseline.info, applied.info) ||
+        (baseline.fileRowEvidence?.kind === "verified" &&
+          applied.fileRowEvidence?.kind === "verified" &&
+          baseline.fileRowEvidence.snapshot !== applied.fileRowEvidence.snapshot))
+    ) {
+      this.stopWorktreeReveal("changed");
+      return;
+    }
+    pending.generation = this.historyGeneration;
     if (pending.entries === null || pending.entries.length === 0) {
       this.announceStatus(
         t(
@@ -1476,21 +1525,145 @@ class GitKeizuView {
       this.finishWorktreeHistory(pending.key, "cancelled");
       return;
     }
-    const hashes = new Set(pending.entries.map((entry) => entry.hash));
-    const winner = this.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
-    if (!winner) return;
-
-    if (!this.installWorktreeDestination(winner.hash, false, this.canFocusWorktreeDestination())) {
-      this.announceStatus(t("fileHistory.lookupFailed", pending.file.filePath), true);
-      this.finishWorktreeHistory(pending.key, "cancelled");
+    if (!pending.reveal) {
+      const hashes = new Set(pending.entries.map((entry) => entry.hash));
+      const winner = this.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
+      if (winner) {
+        if (
+          !this.installWorktreeDestination(winner.hash, false, this.canFocusWorktreeDestination())
+        )
+          this.stopWorktreeReveal("error");
+        return;
+      }
+      if (applied.info.kind === "verified" && !applied.fileRowEvidence && !pending.checkedRefresh) {
+        pending.checkedRefresh = true;
+        this.requestLoadCommits(false, () => {});
+        return;
+      }
     }
+    if (applied.info.kind === "historyChanged" || applied.fileRowEvidence?.kind === "changed") {
+      this.stopWorktreeReveal("changed");
+      return;
+    }
+    if (applied.info.kind !== "verified" || applied.fileRowEvidence?.kind !== "verified") {
+      this.stopWorktreeReveal("error");
+      return;
+    }
+    if (!pending.reveal) {
+      pending.baseline = applied;
+      pending.reveal = new WorktreeReveal(
+        {
+          query: { ...applied.query, extraStarts: applied.query.extraStarts ?? [] },
+          depth: this.maxCommits,
+          prefix: applied.info,
+          appliedRows: applied.fileRowEvidence
+        },
+        pending.file,
+        this.config.loadMoreCommits
+      );
+    }
+    this.advanceWorktreeReveal(pending.key, pending.file, pending.reveal);
+  }
+
+  private advanceWorktreeReveal(
+    key: GG.EntryKey,
+    file: GG.WorktreeFile,
+    reveal: WorktreeReveal
+  ): void {
+    const step = reveal.next(this.historyGeneration);
+    if (!step) return;
+    switch (step.kind) {
+      case "probe":
+        sendMessage({
+          command: "probeWorktreeHistory",
+          ...key,
+          serial: step.serial,
+          input: step.input
+        });
+        return;
+      case "confirm": {
+        if (!this.canFocusWorktreeDestination()) {
+          this.stopWorktreeReveal("cancelled");
+          return;
+        }
+        const message =
+          step.offer === "depth"
+            ? t("fileHistory.confirmDepth", step.depth.toLocaleString())
+            : t(`fileHistory.reveal.${step.offer}`, escapeHtml(file.filePath));
+        this.showingWorktreeConfirmation = true;
+        this.dismissWorktreeConfirmation = showConfirmationDialog(
+          message,
+          () => {
+            if (this.pendingWorktree?.reveal !== reveal) return;
+            this.closeWorktreeConfirmation();
+            reveal.accept();
+            this.selectLoadedWorktreeHistory();
+          },
+          this.getRowTargetElem() ?? this.tableElem,
+          () => {
+            if (this.pendingWorktree?.reveal === reveal) this.stopWorktreeReveal("cancelled");
+          }
+        );
+        return;
+      }
+      case "apply":
+        sendMessage({
+          command: "applyWorktreeHistory",
+          ...key,
+          serial: step.serial,
+          proofId: step.proofId,
+          depth: step.depth
+        });
+        return;
+      case "install":
+        if (
+          !this.applyStagedWorktreeGraph(
+            key,
+            step.query,
+            step.depth,
+            step.graph.load,
+            step.graph.branches
+          )
+        )
+          this.stopWorktreeReveal("error");
+        return;
+      case "finish":
+        this.stopWorktreeReveal(step.reason);
+    }
+  }
+
+  private closeWorktreeConfirmation(): void {
+    const dismiss = this.dismissWorktreeConfirmation;
+    this.dismissWorktreeConfirmation = undefined;
+    this.showingWorktreeConfirmation = false;
+    dismiss?.();
+  }
+
+  private stopWorktreeReveal(reason: "changed" | "error" | "end" | "cancelled"): void {
+    const pending = this.pendingWorktree;
+    if (!pending) return;
+    this.finishWorktreeHistory(pending.key, "cancelled");
+    if (reason === "cancelled") this.announceStatus("");
+    else
+      this.announceStatus(
+        t(
+          reason === "changed"
+            ? "fileHistory.graphChanged"
+            : reason === "end"
+              ? "fileHistory.noDisplayableMatch"
+              : "fileHistory.lookupFailed",
+          pending.file.filePath
+        ),
+        true
+      );
   }
 
   private canFocusWorktreeDestination(): boolean {
     const pending = this.pendingWorktree;
     return (
       this.inWorktreeHistoryFocusScope() &&
-      (document.hasFocus() || (pending?.focusGraph === true && !pending.lostFocus))
+      !pending?.lostFocus &&
+      (document.hasFocus() || pending?.focusGraph === true)
     );
   }
 
@@ -1573,6 +1746,8 @@ class GitKeizuView {
   private finishWorktreeHistory(key: GG.EntryKey, outcome: "selected" | "cancelled"): void {
     this.worktreeSession.cancel(key);
     this.pendingWorktree = undefined;
+    this.closeWorktreeConfirmation();
+    if (outcome === "selected") this.announceStatus("");
     this.dismissedWorktree = key.invocationId;
     sendMessage({ command: "finishWorktreeHistory", ...key, outcome });
   }
@@ -1590,7 +1765,12 @@ class GitKeizuView {
       return false;
     this.worktreeSession.capture(pending.key, () => this.captureWorktreeView());
     this.saveState();
-    this.pendingWorktree = { ...pending, phase: "walking", generation: this.historyGeneration };
+    this.pendingWorktree = {
+      ...pending,
+      phase: "walking",
+      generation: this.historyGeneration,
+      baseline: this.getAppliedSearchHistory()
+    };
     sendMessage({ command: "worktreeHistoryApplied", ...pending.key });
     return true;
   }
@@ -1602,6 +1782,8 @@ class GitKeizuView {
     if (!invocationId) return;
     this.armedWorktree = undefined;
     this.pendingWorktree = undefined;
+    this.closeWorktreeConfirmation();
+    this.announceStatus("");
     this.dismissedWorktree = invocationId;
     sendMessage({
       command: "worktreeHistoryViewAction",
@@ -1871,6 +2053,8 @@ class GitKeizuView {
       this.clearGraphRequests();
       mode = "soft";
     }
+    if (mode === "hard" && this.pendingWorktree && this.loadedRepo === this.currentRepo)
+      mode = "forceRender";
     this.invalidateHistory();
     if (mode === "hard") {
       if (this.expandedCommit !== null) {
@@ -1975,6 +2159,7 @@ class GitKeizuView {
       requestId,
       ...(pageToken === undefined ? {} : { pageToken }),
       ...query,
+      ...(query.extraStarts?.length ? { worktreeOwner: this.worktreeSession.activeKey } : {}),
       maxCommits: requestedCount,
       hard: forceRender
     });
@@ -2015,7 +2200,12 @@ class GitKeizuView {
       if (isRepo) {
         this.requestLoadCommits(forceRender || branchChanges, (commitChanges: boolean) => {
           if (branchChanges || commitChanges) {
-            if (isDialogActive() && !isErrorDialogActive() && !this.dismissSearchConfirmation)
+            if (
+              isDialogActive() &&
+              !isErrorDialogActive() &&
+              !this.dismissSearchConfirmation &&
+              !this.showingWorktreeConfirmation
+            )
               hideDialog();
             if (isContextMenuActive()) hideContextMenu();
           }
@@ -3450,6 +3640,7 @@ class GitKeizuView {
     this.viewportResizeObserver?.disconnect();
     document.removeEventListener("keydown", this.keydownListener);
     window.removeEventListener("blur", this.worktreeBlurListener);
+    document.removeEventListener("focusin", this.worktreeFocusListener, true);
     this.disposeFocusContext();
   }
 

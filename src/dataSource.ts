@@ -484,7 +484,7 @@ export class DataSource {
         extraStarts,
         signal
       ),
-      this.getAuthors(repo, signal)
+      this.getAuthors(repo, signal, null)
     ]);
 
     const commits = log.commits;
@@ -640,6 +640,7 @@ export class DataSource {
     }
     return {
       stashes,
+      authorsAvailable: authorList !== null,
       load: {
         commits: commitNodes,
         history,
@@ -647,7 +648,7 @@ export class DataSource {
         pageToken: this.historyPage?.token === token ? token : undefined,
         head: refData.head,
         moreCommitsAvailable: moreCommitsAvailable,
-        authors: authorList,
+        authors: authorList ?? [],
         worktrees
       }
     };
@@ -1892,10 +1893,19 @@ export class DataSource {
     try {
       const invalid = await this.verifyFileCandidates([...attempt.exhausted, proof], signal);
       if (invalid) return { kind: invalid };
-      const { load } = await this.readGraphWindow(proof.query, depth, undefined, signal);
+      const { load, authorsAvailable } = await this.readGraphWindow(
+        proof.query,
+        depth,
+        undefined,
+        signal
+      );
       if (signal.aborted || this.fileHistoryAttempts.get(signal) !== attempt)
         return { kind: "cancelled" };
-      if (load.history.kind === "unavailable" || load.fileRowEvidence.kind === "unavailable")
+      if (
+        !authorsAvailable ||
+        load.history.kind === "unavailable" ||
+        load.fileRowEvidence.kind === "unavailable"
+      )
         return { kind: "error" };
       if (
         load.fileRowEvidence.kind !== "verified" ||
@@ -2315,8 +2325,8 @@ export class DataSource {
     );
   }
 
-  private getAuthors(repo: string, signal?: AbortSignal) {
-    return this.spawnGit<string[]>(
+  private getAuthors(repo: string, signal?: AbortSignal, fallback: string[] | null = []) {
+    return this.spawnGit<string[] | null>(
       ["shortlog", UTF8_OUTPUT_OPTION, "-s", "HEAD"],
       repo,
       (stdout) => {
@@ -2332,7 +2342,7 @@ export class DataSource {
         }
         return authors.sort();
       },
-      [],
+      fallback,
       signal
     );
   }

@@ -50,6 +50,9 @@ export function handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): 
     case "armWorktreeHistory":
     case "beginWorktreeHistory":
     case "worktreeHistoryEntries":
+    case "worktreeHistoryFocusLost":
+    case "worktreeHistoryProbe":
+    case "worktreeHistoryGraph":
     case "revokeWorktreeHistory":
       gitKeizu.receiveWorktreeHistory(msg);
       break;

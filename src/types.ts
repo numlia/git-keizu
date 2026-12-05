@@ -450,6 +450,8 @@ export function sameEntryKey(a: EntryKey, b: EntryKey): boolean {
 export type WorktreeHistoryRequest =
   | { command: "fileHistoryViewReady"; viewId: string }
   | ({ command: "worktreeHistoryApplied" } & EntryKey)
+  | ({ command: "probeWorktreeHistory"; serial: number; input: ProbeInput } & EntryKey)
+  | ({ command: "applyWorktreeHistory"; serial: number; proofId: string; depth: number } & EntryKey)
   | ({ command: "finishWorktreeHistory"; outcome: "selected" | "cancelled" } & EntryKey)
   | {
       command: "worktreeHistoryViewAction";
@@ -461,6 +463,20 @@ export type WorktreeHistoryRequest =
 export type WorktreeHistoryEvent =
   | { command: "armWorktreeHistory"; viewId: string; invocationId: string }
   | ({ command: "beginWorktreeHistory"; file: WorktreeFile; refresh?: true } & EntryKey)
+  | ({ command: "worktreeHistoryFocusLost" } & EntryKey)
+  | ({ command: "worktreeHistoryProbe"; serial: number; result: ProbeResult } & EntryKey)
+  | ({
+      command: "worktreeHistoryGraph";
+      serial: number;
+      proofId: string;
+      result:
+        | Exclude<FileGraphResult, { kind: "ready" }>
+        | {
+            kind: "ready";
+            load: ResponseLoadCommits;
+            branches: Pick<ResponseLoadBranches, "branches" | "head">;
+          };
+    } & EntryKey)
   | ({
       command: "worktreeHistoryEntries";
       entries: FileHistoryEntry[] | null;
@@ -532,6 +548,7 @@ export interface RequestLoadCommits {
   repo: string;
   branches: string[];
   extraStarts?: string[];
+  worktreeOwner?: EntryKey;
   maxCommits: number;
   showRemoteBranches: boolean;
   hard: boolean;
@@ -548,6 +565,14 @@ export type FileGraphQuery = Pick<
   RequestLoadCommits,
   "repo" | "branches" | "authors" | "showRemoteBranches" | "commitOrdering"
 > & { extraStarts: string[] };
+
+export function projectHistoryDepth(
+  depth: number,
+  position: number | null,
+  increment: number
+): number {
+  return position === null ? depth : Math.max(depth, position + increment);
+}
 
 export type FileRowEvidence =
   | { kind: "verified"; snapshot: string }
