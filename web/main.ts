@@ -1164,7 +1164,12 @@ class GitKeizuView {
     const restore = this.worktreeSession.restoration;
     if (restore?.retryPosition === "edited") Object.assign(restore, this.captureWorktreeView());
     if (restore) restore.retryPosition = undefined;
-    const incomplete = response.logIncomplete || response.workingTreeStatusUnavailable;
+    const rowEvidence = response.fileRowEvidence?.kind;
+    const incomplete =
+      response.logIncomplete ||
+      response.workingTreeStatusUnavailable ||
+      ((restore || this.worktreeSession.activeKey) &&
+        (rowEvidence === "unavailable" || rowEvidence === "changed"));
     if (incomplete && (restore || this.pendingWorktree)) {
       if (restore) this.clearGraphRequests();
       if (restore || !this.hasCurrentGraph()) {
@@ -1179,24 +1184,24 @@ class GitKeizuView {
           true
         );
       }
-      if (this.pendingWorktree) this.stopWorktreeReveal("error");
+      if (this.pendingWorktree)
+        this.stopWorktreeReveal(rowEvidence === "changed" ? "changed" : "error");
       if (restore) {
         // A failed read cannot establish that a saved row or comparison endpoint disappeared.
         restore.retryPosition = "original";
+        this.restoredSearchScroll = this.scrollContainerElem.scrollTop;
         this.announceStatus(
           t(
-            response.logIncomplete ? "fileHistory.restoreFailed" : "fileHistory.restoreStatusFailed"
+            response.workingTreeStatusUnavailable
+              ? "fileHistory.restoreStatusFailed"
+              : "fileHistory.restoreFailed"
           ),
           true
         );
       } else this.triggerLoadCommitsCallback(false);
       return;
     }
-    if (
-      incomplete &&
-      (this.fileHistory.isActive() ||
-        (response.workingTreeStatusUnavailable && this.hasCurrentGraph()))
-    ) {
+    if (incomplete && (this.fileHistory.isActive() || this.hasCurrentGraph())) {
       this.triggerLoadCommitsCallback(false);
       this.announceStatus(
         t(
@@ -2064,6 +2069,13 @@ class GitKeizuView {
     const restoring = this.worktreeSession.restoration;
     if (restoring && reloadBase) {
       this.afterWorktreeRestore = after;
+      if (
+        after &&
+        restoring.retryPosition &&
+        !this.activeBranchRequest &&
+        !this.activeHistoryRequest
+      )
+        this.reloadWorktreeBase?.();
       return;
     }
     const base =
@@ -3287,10 +3299,16 @@ class GitKeizuView {
         this.scrollShadowElem.className = active ? "active" : "";
       }
 
+      const moved = scrollTop !== previousTop;
       const movingDown = scrollTop > previousTop;
       previousTop = scrollTop;
       const restored = this.restoredSearchScroll === scrollTop;
       this.restoredSearchScroll = undefined;
+      const retry = this.worktreeSession.restoration;
+      if (moved && !restored && retry?.retryPosition) {
+        retry.state.scrollTop = scrollTop;
+        this.saveState();
+      }
       if (
         !restored &&
         movingDown &&

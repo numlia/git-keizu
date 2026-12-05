@@ -294,6 +294,84 @@ beforeEach(async () => {
   graph();
 });
 describe("file menu entry on the displayed graph", () => {
+  // Case: TC-851
+  it("keeps newer details after the interrupted entry receives an incomplete log", () => {
+    open("base");
+    const key = begin({ refresh: true });
+    branches();
+    open("old");
+    expect(last("worktreeHistoryViewAction")).toMatchObject({
+      invocationId: key.invocationId,
+      action: "interrupt"
+    });
+    graph([], {
+      logIncomplete: true,
+      history: { kind: "unavailable" },
+      moreCommitsAvailable: false
+    });
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(state().expandedCommit?.hash).toBe("old");
+    refresh();
+    expect(elem("commitDetails").textContent).toContain("details of old");
+  });
+
+  // Case: TC-858
+  it.each([true, false])(
+    "rechecks a missing detached row before resolving its details, present %s",
+    (present) => {
+      const pin = row("detached"),
+        full = [pin, ...baseRows];
+      const metadata = {
+        head: "readme",
+        history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+      };
+      refresh(full, metadata);
+      open(pin.hash);
+      stage(transfer(), [pin, ...newRows]);
+      exit();
+      branches();
+      graph(baseRows, { ...metadata, fileRowEvidence: { kind: "unavailable" } });
+      expect(state().expandedCommit?.hash).toBe(pin.hash);
+      expect(elem("statusNotice").textContent).toBe(messages["fileHistory.restoreFailed"]);
+      refresh(present ? full : baseRows, metadata);
+      expect(state().expandedCommit?.hash ?? null).toBe(present ? pin.hash : null);
+      expect(elem("commitDetails") !== null).toBe(present);
+    }
+  );
+
+  // Case: TC-857
+  it("opens Find by retrying an idle Exit without waiting for a watcher", () => {
+    stage(transfer());
+    exit();
+    branches();
+    graph(baseRows, { workingTreeStatusUnavailable: true });
+    const previous = posts("loadBranches").length;
+    elem("searchBtn").click();
+    elem("searchBtn").click();
+    expect(posts("loadBranches")).toHaveLength(previous + 1);
+    branches();
+    graph();
+    expect(document.activeElement).toBe(elem("findInput"));
+  });
+
+  // Case: TC-858
+  it("keeps a newer scroll position without discarding the original comparison on retry", () => {
+    const rows = [...baseRows, ...Array.from({ length: 40 }, (_, i) => row(`older-${i}`))];
+    refresh(rows);
+    compare();
+    const scroll = elem("scrollContainer");
+    scroll.scrollTop = 210;
+    stage(transfer());
+    exit();
+    branches();
+    graph(rows, { workingTreeStatusUnavailable: true });
+    scroll.scrollTop = 450;
+    scroll.dispatchEvent(new Event("scroll"));
+    refresh(rows);
+    expect(scroll.scrollTop).toBe(450);
+    expect(state().expandedCommit).toMatchObject({ hash: "base", compareWithHash: "old" });
+  });
+
   // Case: TC-839
   it.each(["loaded", "staged"])(
     "keeps the focused details button when a %s result arrives",
