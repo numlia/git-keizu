@@ -888,7 +888,8 @@ class GitKeizuView {
 
     this.refOverflow.detachTable();
     this.fileHistory.onRepositoryChanged();
-    if (repo !== this.currentRepo) {
+    const changedRepo = repo !== this.currentRepo;
+    if (changedRepo) {
       this.pathHighlight.onRepositoryChanged();
       this.leaveRepository();
       if (forWorktreeHistory) {
@@ -900,6 +901,7 @@ class GitKeizuView {
       }
     }
     this.currentRepo = repo;
+    if (changedRepo) this.saveState();
     this.branchCleanupPanel.selectRepository(repo);
     const repoPaths = Object.keys(this.gitRepos);
     const options = repoPaths.map((path) => {
@@ -3508,27 +3510,27 @@ class GitKeizuView {
       this.maxCommits = base.state.maxCommits;
       this.showRemoteBranches = base.state.showRemoteBranches;
       this.showRemoteBranchesElem.checked = this.showRemoteBranches;
-      this.commits = [];
-      this.commitLookup = {};
-      this.commitHead = null;
-      this.gitBranches = [];
-      this.gitBranchHead = null;
-      this.worktrees = EMPTY_WORKTREE_COLLECTION;
-      this.moreCommitsAvailable = false;
-      this.expandedCommit = null;
-      this.clearGraphRequests();
     }
+    this.commits = [];
+    this.commitLookup = {};
+    this.commitHead = null;
+    this.gitBranches = [];
+    this.gitBranchHead = null;
+    this.worktrees = EMPTY_WORKTREE_COLLECTION;
+    this.moreCommitsAvailable = false;
+    this.expandedCommit = null;
+    this.restoredPendingDetails = null;
+    this.clearGraphRequests();
     this.loadedRepo = undefined;
     this.dropWorktreeView();
     this.selectionGeneration++;
     this.pendingComparisonId = undefined;
     if (this.findWidget.history.owner || this.searchDetails)
       this.findWidget.endHistorySearch("idle");
+    this.searchDetails = undefined;
     this.clearSearchReturn();
     this.appliedHistory = undefined;
     this.displayedAuthors = null;
-    this.activeBranchRequest = null;
-    this.pendingLoadBranchesAndCommitsForceRender = null;
     if (isContextMenuActive()) hideContextMenu("repository");
     this.rowTarget = null;
   }

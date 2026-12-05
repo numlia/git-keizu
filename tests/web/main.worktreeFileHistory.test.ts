@@ -1229,6 +1229,36 @@ describe("returning from a temporary file history graph", () => {
     }
   );
   // Case: TC-860
+  it.each(["before branches", "after branches"])(
+    "restores only the selected repository when recreated %s during a file-menu switch",
+    async (phase) => {
+      open("base");
+      begin({ target: other });
+      if (phase === "after branches") branches();
+      const saved = state();
+      expect(saved).toMatchObject({
+        currentRepo: other,
+        commits: [],
+        commitHead: null,
+        moreCommitsAvailable: false,
+        expandedCommit: null,
+        rowTarget: null,
+        worktrees: { branches: {}, detached: [] }
+      });
+      await boot(saved);
+      expect(mountedHashes()).toEqual([]);
+      expect(last("loadBranches").repo).toBe(other);
+      branches();
+      graph([row("other-tip")]);
+      expect(mountedHashes()).toEqual(["other-tip"]);
+      mounted("other-tip")!.click();
+      expect(last("commitDetails")).toMatchObject({ repo: other, commitHash: "other-tip" });
+      expect(
+        posts("commitDetails").some((msg) => msg.repo === other && msg.commitHash === "base")
+      ).toBe(false);
+    }
+  );
+  // Case: TC-860
   it("persists only the base through close and document recreation", async () => {
     const before = state(),
       key = transfer();

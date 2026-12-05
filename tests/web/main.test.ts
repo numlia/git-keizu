@@ -8736,7 +8736,7 @@ describe("installing an ordinary history page", () => {
       }
       dispatchMessage(branches);
       dispatchMessage(page);
-      expect(savedCommits()).toEqual(MOCK_COMMITS);
+      expect(savedCommits()).toEqual(action === "refresh" ? MOCK_COMMITS : []);
       const current = requests().at(-1)!;
       expect(current.pageToken).toBeUndefined();
       const commits = MOCK_COMMITS.slice(1);
