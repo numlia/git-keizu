@@ -169,7 +169,10 @@ export class FileHistoryController {
   private state: FileHistoryState | null = null;
   private origin: FocusOrigin | null = null;
 
-  constructor(callbacks: FileHistoryCallbacks) {
+  constructor(
+    callbacks: FileHistoryCallbacks,
+    private readonly onAction?: (action: "exit" | "navigate") => void
+  ) {
     this.callbacks = callbacks;
     this.barElem = document.createElement("div");
     this.barElem.id = FILE_HISTORY_BAR_ID;
@@ -184,7 +187,10 @@ export class FileHistoryController {
     this.exitBtn = createButton(EXIT_BUTTON_ID, null, t("fileHistory.exit"));
     this.prevBtn.addEventListener("click", () => this.prev());
     this.nextBtn.addEventListener("click", () => this.next());
-    this.exitBtn.addEventListener("click", () => this.exit(true));
+    this.exitBtn.addEventListener("click", () => {
+      if (this.onAction) this.onAction("exit");
+      else this.exit(true);
+    });
     this.barElem.append(this.pathElem, this.positionElem, this.prevBtn, this.nextBtn, this.exitBtn);
     this.renderBar();
     insertAfter(this.barElem, document.getElementById(CONTROLS_ELEMENT_ID)!);
@@ -205,29 +211,29 @@ export class FileHistoryController {
     sendMessage({ command: "fileHistory", repo, requestId, anchorHash, filePath });
   }
 
-  public handleResponse(msg: GG.ResponseFileHistory): void {
+  public handleResponse(msg: GG.ResponseFileHistory): boolean {
     if (
       this.pending === null ||
       msg.requestId !== this.latestRequestId ||
       msg.repo !== this.callbacks.getCurrentRepo()
     ) {
-      return;
+      return false;
     }
     this.pending = null;
     if (msg.entries === null) {
       this.renderBar();
       showErrorDialog(t("error.fileHistory"), null, null);
-      return;
+      return false;
     }
     const entryByHash = buildEntryMap(msg.entries);
     if (msg.entries.length === 0 || !entryByHash.has(msg.anchorHash)) {
       this.renderBar();
       showErrorDialog(t("error.fileHistory"), t("fileHistory.noResults"), null);
-      return;
+      return false;
     }
     if (this.callbacks.getCommitId(msg.anchorHash) === null) {
       this.renderBar();
-      return;
+      return false;
     }
     this.activate(
       msg.repo,
@@ -237,6 +243,7 @@ export class FileHistoryController {
       msg.anchorHash,
       this.captureSnapshot()
     );
+    return true;
   }
 
   public activateWorktree(
@@ -333,6 +340,7 @@ export class FileHistoryController {
       this.callbacks.scrollToCommit(hash, true);
       if (!getCommitRows().some((row) => row.dataset.hash === hash)) return null;
     }
+    this.onAction?.("navigate");
     this.state = { ...state, currentHash: hash };
     this.applyClasses();
     if (mounted) this.callbacks.scrollToCommit(hash, true);

@@ -158,6 +158,7 @@ declare global {
   }
 
   interface WebViewState {
+    rowTarget?: import("./keyboardNavigation").RowTarget | null;
     gitRepos: GG.GitRepoSet;
     gitBranches: string[];
     gitBranchHead: string | null;
