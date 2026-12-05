@@ -232,6 +232,7 @@ function changedHistoryPrefix(before: GG.SearchHistoryInfo, after: GG.SearchHist
 
 interface WorktreeViewSnapshot {
   state: WebViewState;
+  retryPosition?: "original" | "edited";
   query: HistoryQuery;
   history?: AppliedHistory;
   authors?: string[];
@@ -1160,38 +1161,51 @@ class GitKeizuView {
       this.triggerLoadCommitsCallback(false);
       return;
     }
-    if (response.workingTreeStatusUnavailable && this.worktreeSession.restoration) {
+    const restore = this.worktreeSession.restoration;
+    if (restore?.retryPosition === "edited") Object.assign(restore, this.captureWorktreeView());
+    if (restore) restore.retryPosition = undefined;
+    const incomplete = response.logIncomplete || response.workingTreeStatusUnavailable;
+    if (incomplete && (restore || this.pendingWorktree)) {
+      if (restore) this.clearGraphRequests();
+      if (restore || !this.hasCurrentGraph()) {
+        this.loadCommits(
+          response.logIncomplete ? [] : response.commits,
+          response.logIncomplete ? null : response.head,
+          false,
+          true,
+          response.authors,
+          response.worktrees,
+          false,
+          true
+        );
+      }
       if (this.pendingWorktree) this.stopWorktreeReveal("error");
-      this.clearGraphRequests();
-      // Show the readable commits. Keep the saved dirty row and its details for a retry.
-      this.loadCommits(
-        response.commits,
-        response.head,
-        response.moreCommitsAvailable,
-        true,
-        response.authors,
-        response.worktrees,
-        false,
+      if (restore) {
+        // A failed read cannot establish that a saved row or comparison endpoint disappeared.
+        restore.retryPosition = "original";
+        this.announceStatus(
+          t(
+            response.logIncomplete ? "fileHistory.restoreFailed" : "fileHistory.restoreStatusFailed"
+          ),
+          true
+        );
+      } else this.triggerLoadCommitsCallback(false);
+      return;
+    }
+    if (
+      incomplete &&
+      (this.fileHistory.isActive() ||
+        (response.workingTreeStatusUnavailable && this.hasCurrentGraph()))
+    ) {
+      this.triggerLoadCommitsCallback(false);
+      this.announceStatus(
+        t(
+          response.workingTreeStatusUnavailable
+            ? "fileHistory.restoreStatusFailed"
+            : "error.fileHistory"
+        ),
         true
       );
-      this.announceStatus(t("fileHistory.restoreStatusFailed"), true);
-      return;
-    }
-    if (response.logIncomplete && this.pendingWorktree) {
-      if (!this.hasCurrentGraph())
-        this.loadCommits([], null, false, true, [], undefined, false, true);
-      this.stopWorktreeReveal("error");
-      this.triggerLoadCommitsCallback(false);
-      return;
-    }
-    if (response.logIncomplete && this.fileHistory.isActive()) {
-      this.triggerLoadCommitsCallback(false);
-      this.announceStatus(t("error.fileHistory"), true);
-      return;
-    }
-    if (response.logIncomplete && this.worktreeSession.restoration) {
-      this.loadCommits([], null, false, true);
-      this.announceStatus(t("fileHistory.restoreFailed"), true);
       return;
     }
     if (active && response.requestId === active.id) {
@@ -2416,7 +2430,7 @@ class GitKeizuView {
   private saveState(): void {
     const base = this.worktreeSession.projection;
     vscode.setState(
-      base && base.state.currentRepo === this.currentRepo
+      base && base.retryPosition !== "edited" && base.state.currentRepo === this.currentRepo
         ? this.savedWorktreeBase(base)
         : this.currentViewState()
     );
@@ -2431,6 +2445,11 @@ class GitKeizuView {
         ? base.state.findWidgetState
         : this.findWidget.getState()
     };
+  }
+
+  private ownRetryPosition(): void {
+    const restore = this.worktreeSession.restoration;
+    if (restore?.retryPosition) restore.retryPosition = "edited";
   }
 
   /* CDV Height Helpers */
@@ -3463,6 +3482,7 @@ class GitKeizuView {
     const commit = this.commits[index];
     const row = commit === undefined ? null : this.mountRow(commit.hash);
     if (commit === undefined || row === null) return false;
+    this.ownRetryPosition();
     this.interruptWorktreeHistory();
     consumeKey(e);
     this.setRowTarget(commit.hash);
@@ -3471,6 +3491,7 @@ class GitKeizuView {
       this.loadCommitDetails(row);
     } else {
       this.scrollRowIntoView(row);
+      if (this.worktreeSession.restoration?.retryPosition === "edited") this.saveState();
     }
     return true;
   }
@@ -3479,6 +3500,7 @@ class GitKeizuView {
   private openRowDetails(row: HTMLElement, hash: string): void {
     this.interruptWorktreeHistory();
     if (this.hasSingleDetailsFor(hash)) return;
+    this.ownRetryPosition();
     this.loadCommitDetails(row);
   }
 
@@ -3844,6 +3866,7 @@ class GitKeizuView {
     sourceElem: HTMLElement,
     isModifierClick: boolean
   ) {
+    this.ownRetryPosition();
     this.interruptWorktreeHistory();
     if (isModifierClick && this.expandedCommit !== null) {
       // Compare mode: Ctrl/Cmd+click while a commit is expanded

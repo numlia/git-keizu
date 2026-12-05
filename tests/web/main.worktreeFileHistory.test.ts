@@ -363,6 +363,89 @@ describe("file menu entry on the displayed graph", () => {
   });
 
   // Case: TC-858
+  it.each([true, false])(
+    "retries a failed Exit log before deciding whether both comparison endpoints survive (%s)",
+    (survives) => {
+      compare();
+      elem("scrollContainer").scrollTop = 73;
+      const target = state().rowTarget;
+      stage(transfer());
+      exit();
+      branches();
+      graph([], {
+        logIncomplete: true,
+        history: { kind: "unavailable" },
+        moreCommitsAvailable: false
+      });
+      expect(elem("statusNotice").textContent).toBe(messages["fileHistory.restoreFailed"]);
+      expect(state().expandedCommit).toMatchObject({ hash: "base", compareWithHash: "old" });
+      expect(state().scrollTop).toBe(73);
+      refresh(survives ? baseRows : [row("readme"), row("base")]);
+      if (survives) {
+        expect(state().expandedCommit).toMatchObject({ hash: "base", compareWithHash: "old" });
+        expect(elem("commitDetails")).not.toBeNull();
+        expect(state().rowTarget).toEqual(target);
+        expect(elem("scrollContainer").scrollTop).toBe(73);
+      } else expect(state().expandedCommit).toBeNull();
+    }
+  );
+
+  // Case: TC-858
+  it.each(["manual", "watcher"])(
+    "keeps a newer details choice through a %s retry after a status failure",
+    (refreshSource) => {
+      open("base");
+      stage(transfer());
+      exit();
+      branches();
+      graph(baseRows, { workingTreeStatusUnavailable: true });
+      if (refreshSource === "manual") elem("refreshBtn").click();
+      open("old");
+      expect(state().expandedCommit?.hash).toBe("old");
+      if (refreshSource === "watcher") dispatch({ command: "refresh" });
+      branches();
+      graph();
+      const current = last("commitDetails");
+      expect(current).toMatchObject({ commitHash: "old", searchKey: { viewId, repo } });
+      dispatch({
+        command: "commitDetails",
+        searchKey: current.searchKey,
+        commitDetails: detail("old")
+      });
+      expect(elem("commitDetails").textContent).toContain("details of old");
+      expect(state().rowTarget?.hash).toBe("old");
+    }
+  );
+
+  // Case: TC-851
+  it.each([false, true])(
+    "preserves dirty details after a partial retained entry read, already revoked %s",
+    (revoked) => {
+      const dirty = [row("*", { parentHashes: ["readme"] }), ...baseRows];
+      const metadata = {
+        head: "readme",
+        history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+      };
+      refresh(dirty, metadata);
+      document.querySelector<HTMLElement>("tr.unsavedChanges")!.click();
+      dispatch({ command: "commitDetails", commitDetails: detail("*") });
+      const key = begin({ refresh: true });
+      branches();
+      if (revoked) dispatch({ command: "revokeWorktreeHistory", ...key });
+      graph(baseRows, { ...metadata, workingTreeStatusUnavailable: true });
+      walk(key, null);
+      expect(
+        posts("worktreeHistoryApplied").some((reply) => reply.invocationId === key.invocationId)
+      ).toBe(false);
+      expect(document.querySelector("tr.unsavedChanges")).not.toBeNull();
+      expect(elem("commitDetails").textContent).toContain("b.txt");
+      expect(state().expandedCommit?.commitDetails?.hash).toBe("*");
+      refresh(dirty, metadata);
+      expect(state().expandedCommit?.hash).toBe("*");
+    }
+  );
+
+  // Case: TC-858
   it("retains the dirty base for a retry when Exit cannot read working-tree status", () => {
     const dirty = [
       row("*", { parentHashes: ["readme"], message: "Uncommitted Changes (1)" }),
