@@ -900,19 +900,11 @@ export class DataSource {
   }
 
   public async getRepositoryStateWatchPaths(repo: string): Promise<string[]> {
+    const readPath = (stdout: string) =>
+      stdout.endsWith("\n") ? stdout.slice(0, -1) || null : null;
     const [gitDir, gitCommonDir] = await Promise.all([
-      this.spawnGit<string | null>(
-        ["rev-parse", "--git-dir"],
-        repo,
-        (stdout) => stdout.trim() || null,
-        null
-      ),
-      this.spawnGit<string | null>(
-        ["rev-parse", "--git-common-dir"],
-        repo,
-        (stdout) => stdout.trim() || null,
-        null
-      )
+      this.spawnGit<string | null>(["rev-parse", "--git-dir"], repo, readPath, null),
+      this.spawnGit<string | null>(["rev-parse", "--git-common-dir"], repo, readPath, null)
     ]);
 
     const watchPaths = new Set<string>();
@@ -1317,9 +1309,13 @@ export class DataSource {
         this.spawnGitProcess(args, repo, signal),
         this.readWorktreeRegistry(repo, signal)
       ]);
-      if (legacy.kind !== "exit" || legacy.code !== 0 || legacy.stderr || !registry)
+      if (legacy.kind !== "exit" || legacy.code !== 0 || !registry)
         return parseCheckedWorktreeList("");
-      return parseLegacyWorktreeList(legacy.stdout, registry.mainPath, registry.links);
+      const listing = parseLegacyWorktreeList(legacy.stdout, registry.mainPath, registry.links);
+      return {
+        ...listing,
+        complete: listing.complete && registry.complete && legacy.stderr === ""
+      };
     }
     if (result.kind !== "exit" || result.code !== 0) return parseCheckedWorktreeList("");
     const listing = parseCheckedWorktreeList(result.stdout, "\0");
@@ -1333,7 +1329,7 @@ export class DataSource {
     return {
       ...listing,
       complete:
-        !!registry &&
+        !!registry?.complete &&
         linked.length === registry.links.size &&
         linked.every((name) => registry.links.has(name))
     };
@@ -1350,25 +1346,35 @@ export class DataSource {
     if (!path.isAbsolute(commonDir)) return null;
     const admin = path.join(commonDir, "worktrees");
     const links = new Set<string>();
+    let complete = true;
     try {
       for (const entry of await readdir(admin, { withFileTypes: true })) {
         if (signal?.aborted) return null;
         if (!entry.isDirectory()) continue;
         const dir = path.join(admin, entry.name);
-        const backlink = strictUtf8.decode(await readFile(path.join(dir, "gitdir")));
+        let backlink: string;
+        try {
+          backlink = strictUtf8.decode(await readFile(path.join(dir, "gitdir"), { signal }));
+        } catch {
+          complete = false;
+          continue;
+        }
         const gitdir = backlink.slice(0, -1);
-        if (!backlink.endsWith("\n") || path.basename(gitdir) !== ".git") return null;
+        if (!backlink.endsWith("\n") || path.basename(gitdir) !== ".git") {
+          complete = false;
+          continue;
+        }
         const linked = path.dirname(path.resolve(dir, gitdir));
         const name = process.platform === "win32" ? linked.split(path.sep).join("/") : linked;
-        if (links.has(name)) return null;
+        if (links.has(name)) complete = false;
         links.add(name);
       }
     } catch (error) {
       const fsError = error as NodeJS.ErrnoException;
-      if (fsError.code !== "ENOENT" || fsError.path !== admin) return null;
+      if (fsError.code !== "ENOENT" || fsError.path !== admin) complete = false;
     }
     // Legacy Git strips the final /.git from its common directory for the first record.
-    return { mainPath: commonDir.replace(/\/\.git$/, ""), links };
+    return { mainPath: commonDir.replace(/\/\.git$/, ""), links, complete };
   }
 
   public addWorktree(repo: string, path: string, branchName: string, commitHash?: string) {

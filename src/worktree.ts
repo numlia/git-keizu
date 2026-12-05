@@ -22,7 +22,8 @@ export function parseWorktreeList(stdout: string): WorktreeCollection {
 
 export function parseCheckedWorktreeList(
   stdout: string,
-  separator: "\n" | "\0" = "\n"
+  separator: "\n" | "\0" = "\n",
+  mainPath?: string
 ): {
   worktrees: WorktreeCollection;
   complete: boolean;
@@ -85,7 +86,7 @@ export function parseCheckedWorktreeList(
     paths.add(path);
     if (isBare || path === "") continue;
 
-    const isMain = i === 0;
+    const isMain = mainPath === undefined ? i === 0 : path === mainPath;
     if (branch !== null && branch !== "" && !isDetached) {
       branches[branch] = { path, isMain };
     } else if (branch === null && isDetached && isValidCommitHash(head)) {
@@ -104,31 +105,45 @@ export function parseLegacyWorktreeList(
   mainPath: string,
   linkedPaths: ReadonlySet<string>
 ) {
-  if (!stdout.endsWith("\n\n")) return parseCheckedWorktreeList("");
-  let remaining = stdout.slice(0, -2);
-  const links = new Set(linkedPaths);
-  const records: string[] = [];
-  while (remaining) {
-    const attributes =
-      /\n(HEAD (?:[0-9a-f]{40}|[0-9a-f]{64})\n(?:branch [^\n]+|detached)|bare)(?:\n(?:locked|prunable)(?: [^\n]*)?)*$/.exec(
-        remaining
-      );
-    if (!attributes) return parseCheckedWorktreeList("");
-    const prefix = remaining.slice(0, attributes.index);
-    let pathname: string;
-    if (links.size) {
-      const matches = [...links].filter((name) => prefix.endsWith(`\n\nworktree ${name}`));
-      if (matches.length !== 1) return parseCheckedWorktreeList("");
-      pathname = matches[0];
-      links.delete(pathname);
-      remaining = prefix.slice(0, -`\n\nworktree ${pathname}`.length);
-    } else {
-      if (prefix !== `worktree ${mainPath}`) return parseCheckedWorktreeList("");
-      pathname = mainPath;
-      remaining = "";
+  const attributes =
+    /(?:HEAD (?:[0-9a-f]{40}|[0-9a-f]{64})\n(?:branch [^\n]+|detached)|bare)(?:\n(?:locked|prunable)(?: [^\n]*)?)*\n\n/y;
+  const ranges: { name: string; start: number; end: number; fields: string }[] = [];
+  for (const name of new Set([mainPath, ...linkedPaths])) {
+    const main = name === mainPath;
+    const header = `worktree ${name}\n`;
+    const marker = main ? header : `\n\n${header}`;
+    let index = main ? (stdout.startsWith(header) ? 0 : -1) : stdout.indexOf(marker);
+    while (index !== -1) {
+      attributes.lastIndex = index + marker.length;
+      const match = attributes.exec(stdout);
+      if (match)
+        ranges.push({
+          name,
+          start: main ? index : index + 2,
+          end: attributes.lastIndex,
+          fields: match[0].slice(0, -2).split("\n").join("\0")
+        });
+      index = main ? -1 : stdout.indexOf(marker, index + 1);
     }
-    records.push([`worktree ${pathname}`, ...attributes[0].slice(1).split("\n")].join("\0"));
   }
-  if (links.size) return parseCheckedWorktreeList("");
-  return parseCheckedWorktreeList(`${records.reverse().join("\0\0")}\0\0`, "\0");
+  // Consume the full known pathname before considering any header embedded in its bytes.
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  const records: string[] = [];
+  let end = 0;
+  let complete = true;
+  for (const range of ranges) {
+    if (range.start < end) continue;
+    if (range.start !== end) complete = false;
+    records.push(`worktree ${range.name}\0${range.fields}`);
+    end = range.end;
+  }
+  const listing = parseCheckedWorktreeList(`${records.join("\0\0")}\0\0`, "\0", mainPath);
+  return {
+    ...listing,
+    complete:
+      complete &&
+      listing.complete &&
+      end === stdout.length &&
+      records.length === linkedPaths.size + 1
+  };
 }

@@ -546,6 +546,37 @@ describe("checked graph candidates", () => {
     });
   });
   // Case: TC-433
+  it.each(["missing", "invalid"])(
+    "retains readable legacy worktrees with a %s sibling backlink",
+    async (failure) => {
+      const [start] = commits(2);
+      const healthy = detached(start);
+      const broken = join(root, "broken");
+      git(repo, "worktree", "add", "-q", "--detach", broken, start);
+      const backlink = join(git(broken, "rev-parse", "--absolute-git-dir"), "gitdir");
+      if (failure === "missing") await rename(backlink, join(root, "held-backlink"));
+      else await writeFile(backlink, "invalid\n");
+      intercept((args) =>
+        args[0] === "worktree" && args.includes("-z")
+          ? { kind: "exit", code: 129, stdout: "", stderr: "error: unknown switch `z'\n" }
+          : undefined
+      );
+      const result = await graph();
+      expect(result.worktrees.branches.main).toEqual({
+        path: repo.split(sep).join("/"),
+        isMain: true
+      });
+      expect(result.worktrees.detached).toContainEqual({
+        path: healthy.wt.split(sep).join("/"),
+        head: healthy.tip,
+        isMain: false
+      });
+      expect(result.commits.some((row) => row.hash === healthy.tip)).toBe(true);
+      expect(result.fileRowEvidence.kind).toBe("unavailable");
+      expect(await probe([healthy.tip])).toEqual({ kind: "error" });
+    }
+  );
+  // Case: TC-433
   it("withholds row evidence when a linked checkout has lost its backlink", async () => {
     const [start] = commits(2);
     const { wt, tip } = detached(start);
