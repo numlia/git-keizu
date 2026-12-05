@@ -2,8 +2,6 @@ import * as path from "node:path";
 
 import * as vscode from "vscode";
 
-import { getPathFromStr, getPathFromUri } from "./utils";
-
 const watchedRepositoryStateFiles = new Set([
   "HEAD",
   "index",
@@ -41,7 +39,7 @@ export class RepoFileWatcher {
   public start(watchRoots: string[]) {
     this.stop();
 
-    this.watchRoots = watchRoots.map((watchRoot) => getPathFromStr(path.normalize(watchRoot)));
+    this.watchRoots = watchRoots.map((watchRoot) => path.normalize(watchRoot));
     this.fsWatchers = this.watchRoots.map((watchRoot) => {
       const fsWatcher = vscode.workspace.createFileSystemWatcher(
         new vscode.RelativePattern(vscode.Uri.file(watchRoot), "**")
@@ -82,7 +80,7 @@ export class RepoFileWatcher {
 
   private refresh(uri: vscode.Uri) {
     if (this.muteCount > 0) return;
-    const filePath = path.normalize(getPathFromUri(uri));
+    const filePath = path.normalize(uri.fsPath);
     const matchingPath = this.watchRoots
       .map((watchRoot) => path.relative(watchRoot, filePath))
       .find(

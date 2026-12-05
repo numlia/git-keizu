@@ -1,3 +1,5 @@
+import * as path from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("vscode", () => ({
@@ -13,16 +15,14 @@ vi.mock("vscode", () => ({
   }
 }));
 
-vi.mock("../../src/utils", () => ({
-  getPathFromUri: vi.fn((uri: { fsPath: string }) => uri.fsPath.replace(/\\/g, "/")),
-  getPathFromStr: vi.fn((str: string) => str.replace(/\\/g, "/"))
-}));
-
 import * as vscode from "vscode";
 
 import { RepoFileWatcher } from "../../src/repoFileWatcher";
 
-const pattern = (fsPath: string) => ({ baseUri: { fsPath }, pattern: "**" });
+const pattern = (fsPath: string) => ({
+  baseUri: { fsPath: path.normalize(fsPath) },
+  pattern: "**"
+});
 
 const mockedCreateFSWatcher = vscode.workspace.createFileSystemWatcher as Mock;
 
@@ -361,16 +361,11 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
     vi.resetAllMocks();
   });
 
-  it("converts Windows backslash separators to forward slashes in the glob (TC-046)", () => {
+  it("preserves the native base path when a name contains backslashes (TC-046)", () => {
     // Case: TC-046
-    // Given: A watch root using Windows backslash separators
-    // When: start() builds the file system watcher glob
-    const { globArgs } = startWithRoots(["C:\\repo\\.git"]);
-
-    // Then: createFileSystemWatcher is called once with a forward-slash glob and no backslash
-    expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(1);
-    expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern("C:/repo/.git"));
-    expect(globArgs[0]).not.toContain("\\");
+    const root = "C:\\repo\\.git";
+    expect(startWithRoots([root]).globArgs).toEqual([root]);
+    expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern(root));
   });
 
   it("leaves an already-forward-slash POSIX path unchanged (TC-047)", () => {
@@ -416,18 +411,12 @@ describe("RepoFileWatcher start() glob separator normalization (S10)", () => {
     expect(mockedCreateFSWatcher).toHaveBeenCalledWith(pattern("."));
   });
 
-  it("normalizes each root independently for mixed-separator multi-roots (TC-052)", () => {
+  it("retains both native paths for a pair of watch roots (TC-052)", () => {
     // Case: TC-052
-    // Given: Two watch roots with mixed backslash and forward-slash separators
-    // When: start() builds a glob per root
-    const { globArgs } = startWithRoots(["C:\\a\\.git", "/b/.git"]);
-
-    // Then: Each glob is normalized to forward slashes with no backslash
-    expect(mockedCreateFSWatcher).toHaveBeenCalledTimes(2);
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(1, pattern("C:/a/.git"));
-    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, pattern("/b/.git"));
-    expect(globArgs[0]).not.toContain("\\");
-    expect(globArgs[1]).not.toContain("\\");
+    const roots = ["C:\\a\\.git", "/b/.git"];
+    expect(startWithRoots(roots).globArgs).toEqual(roots.map((root) => path.normalize(root)));
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(1, pattern(roots[0]));
+    expect(mockedCreateFSWatcher).toHaveBeenNthCalledWith(2, pattern(roots[1]));
   });
 });
 
@@ -982,19 +971,34 @@ describe("RepoFileWatcher linked worktree state watching (S13)", () => {
     expect(callback).not.toHaveBeenCalled();
   });
 
-  it("fires for a backslash-separated worktree path (TC-087)", () => {
+  it("uses native separators for worktree events under the watched root (TC-087)", () => {
     // Case: TC-087
-    // Given: the watcher is active for a Windows-style Git directory
     const callback = vi.fn();
     const { triggerAbsolutePath } = startWatcher(callback, [WINDOWS_GIT_DIR]);
-
-    // When: the change arrives with backslash separators below the watch root
-    triggerAbsolutePath(0, "onDidChange", `${WINDOWS_GIT_DIR}/worktrees\\feature-x\\HEAD`);
+    triggerAbsolutePath(
+      0,
+      "onDidChange",
+      path.join(WINDOWS_GIT_DIR, "worktrees", "feature-x", "HEAD")
+    );
     vi.advanceTimersByTime(DEBOUNCE_MS);
-
-    // Then: separator normalization makes it match the prefix and the callback runs once
-    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledOnce();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "distinguishes a literal backslash from a POSIX directory separator",
+    () => {
+      // Case: TC-046
+      const callback = vi.fn();
+      const real = "/main/watch\\root/.git";
+      const { triggerAbsolutePath } = startWatcher(callback, [real]);
+      triggerAbsolutePath(0, "onDidChange", "/main/watch/root/.git/refs/heads/topic");
+      vi.advanceTimersByTime(DEBOUNCE_MS);
+      expect(callback).not.toHaveBeenCalled();
+      triggerAbsolutePath(0, "onDidChange", path.join(real, "refs", "heads", "topic"));
+      vi.advanceTimersByTime(DEBOUNCE_MS);
+      expect(callback).toHaveBeenCalledOnce();
+    }
+  );
 
   it("ignores a worktree change after stop (TC-088)", () => {
     // Case: TC-088
