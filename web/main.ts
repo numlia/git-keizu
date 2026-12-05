@@ -529,6 +529,10 @@ class GitKeizuView {
     if (this.dismissWorktreeConfirmation) this.stopWorktreeReveal("cancelled");
   };
   private readonly worktreeFocusListener = (event: Event) => {
+    if (event.target instanceof Element && event.target.closest(`#${COMMIT_DETAILS_ID}`)) {
+      if (this.armedWorktree || this.pendingWorktree) this.interruptWorktreeHistory();
+      return;
+    }
     if (event.target instanceof Element && event.target.closest(FIND_WIDGET_ACTIVE_SELECTOR)) {
       // Accepting the dialog returns focus to its source before the confirmation callback runs.
       if (event.type === "focusin" && this.showingWorktreeConfirmation && !isDialogActive()) return;
@@ -1154,6 +1158,23 @@ class GitKeizuView {
         this.loadCommitsCallback = null;
       }
       this.triggerLoadCommitsCallback(false);
+      return;
+    }
+    if (response.workingTreeStatusUnavailable && this.worktreeSession.restoration) {
+      if (this.pendingWorktree) this.stopWorktreeReveal("error");
+      this.clearGraphRequests();
+      // Show the readable commits. Keep the saved dirty row and its details for a retry.
+      this.loadCommits(
+        response.commits,
+        response.head,
+        response.moreCommitsAvailable,
+        true,
+        response.authors,
+        response.worktrees,
+        false,
+        true
+      );
+      this.announceStatus(t("fileHistory.restoreStatusFailed"), true);
       return;
     }
     if (response.logIncomplete && this.pendingWorktree) {
@@ -1948,12 +1969,20 @@ class GitKeizuView {
     ) {
       const before = base.history?.info;
       const current = this.getAppliedSearchHistory()?.info;
+      const sameRowKind = (hash: string) => {
+        const saved = base.state.commits.find((commit) => commit.hash === hash);
+        return (
+          saved !== undefined && !!saved.stash === !!this.commits[this.commitLookup[hash]].stash
+        );
+      };
       if (
         before?.kind === "verified" &&
         current?.kind === "verified" &&
         before.snapshot === current.snapshot &&
         details.hash !== UNCOMMITTED_CHANGES_HASH &&
         details.compareWithHash !== UNCOMMITTED_CHANGES_HASH &&
+        sameRowKind(details.hash) &&
+        (details.compareWithHash === null || sameRowKind(details.compareWithHash)) &&
         !details.loading &&
         details.commitDetails &&
         details.fileTree

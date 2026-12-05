@@ -111,7 +111,13 @@ function refresh(rows = baseRows, extra: Record<string, unknown> = {}) {
   graph(rows, extra);
 }
 function begin(
-  options: { filePath?: string; branchRef?: string | null; refresh?: true; target?: string } = {}
+  options: {
+    filePath?: string;
+    branchRef?: string | null;
+    refresh?: true;
+    target?: string;
+    focusGraph?: boolean;
+  } = {}
 ) {
   const key: EntryKey = {
     repo: options.target ?? repo,
@@ -129,7 +135,8 @@ function begin(
       filePath: options.filePath ?? filename,
       branchRef: options.branchRef === undefined ? "refs/heads/main" : options.branchRef
     },
-    refresh: options.refresh
+    refresh: options.refresh,
+    focusGraph: options.focusGraph
   });
   return key;
 }
@@ -287,6 +294,102 @@ beforeEach(async () => {
   graph();
 });
 describe("file menu entry on the displayed graph", () => {
+  // Case: TC-839
+  it.each(["loaded", "staged"])(
+    "keeps the focused details button when a %s result arrives",
+    (mode) => {
+      open("base");
+      mounted("base")!.focus();
+      const key = begin({ focusGraph: true });
+      if (mode === "staged") {
+        walk(key, entries("winner"));
+        found(key, 925);
+      }
+      const button = elem("commitDetailsClose");
+      button.focus();
+      if (mode === "loaded") walk(key, entries("old"));
+      else stage(key);
+      expect(last("worktreeHistoryViewAction")).toMatchObject({
+        invocationId: key.invocationId,
+        viewId,
+        action: "interrupt"
+      });
+      expect(button.isConnected).toBe(true);
+      expect(document.activeElement).toBe(button);
+      expect(state().expandedCommit?.hash).toBe("base");
+      expect(cursor()).toBeUndefined();
+    }
+  );
+
+  // Case: TC-858
+  it("re-reads details when a branch keeps a former stash reachable", () => {
+    const metadata = {
+      history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+    };
+    refresh(
+      [
+        baseRows[0],
+        row("base", {
+          stash: { selector: "refs/stash@{0}", baseHash: "old", untrackedFilesHash: "third" }
+        }),
+        baseRows[2]
+      ],
+      metadata
+    );
+    mounted("base")!.click();
+    expect(last("commitDetails").isStash).toBe(true);
+    const cached = detail("base");
+    cached.fileChanges[0].newFilePath = "stash-only.txt";
+    dispatch({ command: "commitDetails", commitDetails: cached });
+    const key = begin();
+    walk(key, entries("readme"));
+    exit();
+    branches();
+    graph(baseRows, metadata);
+    const current = last("commitDetails");
+    expect(current).toMatchObject({
+      commitHash: "base",
+      isStash: false,
+      searchKey: { viewId, repo }
+    });
+    dispatch({
+      command: "commitDetails",
+      searchKey: current.searchKey,
+      commitDetails: detail("base")
+    });
+    expect(
+      state().expandedCommit?.commitDetails?.fileChanges.map((file) => file.newFilePath)
+    ).toEqual(["b.txt"]);
+  });
+
+  // Case: TC-858
+  it("retains the dirty base for a retry when Exit cannot read working-tree status", () => {
+    const dirty = [
+      row("*", { parentHashes: ["readme"], message: "Uncommitted Changes (1)" }),
+      ...baseRows
+    ];
+    const metadata = {
+      head: "readme",
+      history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+    };
+    refresh(dirty, metadata);
+    document.querySelector<HTMLElement>("tr.unsavedChanges")!.click();
+    dispatch({ command: "commitDetails", commitDetails: detail("*") });
+    const key = transfer();
+    stage(key);
+    exit();
+    branches();
+    graph(baseRows, { workingTreeStatusUnavailable: true });
+    expect(elem("statusNotice").textContent).toMatch(/working-tree status/i);
+    expect(state().commits).toEqual(dirty);
+    expect(state().expandedCommit?.hash).toBe("*");
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    refresh(dirty, metadata);
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(document.querySelector("tr.unsavedChanges")).not.toBeNull();
+    expect(last("commitDetails")).toMatchObject({ commitHash: "*", searchKey: { viewId, repo } });
+    expect(state().expandedCommit?.hash).toBe("*");
+  });
   // Case: TC-862
   it.each(["loaded", "staged", "filters and depth"])(
     "hands an open Find to %s file history after selection",
