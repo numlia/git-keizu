@@ -841,6 +841,78 @@ describe("returning from a temporary file history graph", () => {
     expect(elem("commitDetails")).toBeNull();
   });
   // Case: TC-853
+  it("keeps the selected file on a failed active refresh and recovers on retry", () => {
+    fullTemp();
+    const selected = cursor();
+    const rows = mountedHashes();
+    refresh([], {
+      logIncomplete: true,
+      history: { kind: "unavailable" },
+      fileRowEvidence: { kind: "unavailable" }
+    });
+    expect(cursor()).toBe(selected);
+    expect(mountedHashes()).toEqual(rows);
+    expect(elem("statusNotice").textContent).toBe(messages["error.fileHistory"]);
+    refresh([...newRows, row("older")]);
+    expect(cursor()).toBe(selected);
+    expect(mounted("older")).not.toBeNull();
+  });
+  // Case: TC-857
+  it.each(["Escape", "Find"] as const)(
+    "finishes reloading the ordinary graph after Exit followed by %s",
+    (action) => {
+      fullTemp();
+      exit();
+      if (action === "Find") elem("searchBtn").click();
+      else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(ids(state().commits)).toEqual(ids(baseRows));
+      const reads = posts("loadCommits").length;
+      branches();
+      expect(posts("loadCommits")).toHaveLength(reads + 1);
+      graph();
+      expect(mountedHashes()).toEqual(ids(baseRows));
+      expect(ids(state().commits)).toEqual(ids(baseRows));
+      expect(elem("loadingHeader")).toBeNull();
+      if (action === "Find") expect(document.activeElement).toBe(elem("findInput"));
+    }
+  );
+  // Case: TC-857
+  it("completes the base restore if a new entry loses its branch listing", () => {
+    fullTemp();
+    exit();
+    const key = begin();
+    const request = last("loadBranches");
+    dispatch({ ...request, branches: [], head: null, error: true, isRepo: true });
+    expect(finish(key)).toEqual(["cancelled"]);
+    graph([row("new-base")]);
+    expect(mountedHashes()).toEqual(["new-base"]);
+    expect(ids(state().commits)).toEqual(["new-base"]);
+  });
+  // Case: TC-858
+  it.each(["single", "comparison"] as const)(
+    "requests current %s details when ref evidence changes under the same hashes",
+    (mode) => {
+      if (mode === "single") open("base");
+      else compare();
+      const command = mode === "single" ? "commitDetails" : "compareCommits";
+      const key = transfer();
+      stage(key);
+      exit();
+      const reads = posts(command).length;
+      branches();
+      graph(baseRows, {
+        history: {
+          kind: "verified",
+          hashes: ids(baseRows),
+          snapshot: "replacement",
+          requestedCount: last("loadCommits").maxCommits
+        }
+      });
+      expect(posts(command)).toHaveLength(reads + 1);
+      expect(state().expandedCommit).toMatchObject({ hash: "base", loading: true });
+    }
+  );
+  // Case: TC-853
   it("paginates the active union and restores with two escapes", () => {
     const key = fullTemp();
     elem("loadMoreCommitsBtn").click();

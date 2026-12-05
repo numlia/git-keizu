@@ -454,6 +454,7 @@ class GitKeizuView {
   private fileHistory: FileHistoryController;
   private readonly worktreeSession = new WorktreeHistorySession<WorktreeViewSnapshot>();
   private reloadWorktreeBase?: () => void;
+  private afterWorktreeRestore?: () => void;
   private extraStarts: string[] = [];
   private loadedRepo?: string;
   private armedWorktree?: string;
@@ -1063,7 +1064,10 @@ class GitKeizuView {
     this.activeBranchRequest = null;
     if (response.error && this.pendingWorktree) {
       const pending = this.pendingWorktree;
-      if (response.isRepo && !this.hasCurrentGraph()) {
+      if (this.worktreeSession.restoration) {
+        this.stopWorktreeReveal("error");
+        active.onLoaded(false, response.isRepo);
+      } else if (response.isRepo && !this.hasCurrentGraph()) {
         // Give a new repository its ordinary graph before ending the failed entry.
         this.requestLoadCommits(true, () => {
           if (this.pendingWorktree === pending) this.stopWorktreeReveal("error");
@@ -1159,6 +1163,11 @@ class GitKeizuView {
         this.loadCommits([], null, false, true, [], undefined, false, true);
       this.stopWorktreeReveal("error");
       this.triggerLoadCommitsCallback(false);
+      return;
+    }
+    if (response.logIncomplete && this.fileHistory.isActive()) {
+      this.triggerLoadCommitsCallback(false);
+      this.announceStatus(t("error.fileHistory"), true);
       return;
     }
     if (response.logIncomplete && this.worktreeSession.restoration) {
@@ -1467,7 +1476,7 @@ class GitKeizuView {
         this.pendingWorktree = undefined;
         this.closeWorktreeConfirmation();
       }
-      this.cancelWorktreeRestoration();
+      this.afterWorktreeRestore = undefined;
       this.armedWorktree = undefined;
       this.fileHistory.cancelPending();
       this.announceStatus(t("fileHistory.loading"), true);
@@ -1845,7 +1854,7 @@ class GitKeizuView {
   }
 
   private interruptWorktreeHistory(): void {
-    this.cancelWorktreeRestoration();
+    this.afterWorktreeRestore = undefined;
     const invocationId = this.armedWorktree ?? this.pendingWorktree?.key.invocationId;
     if (this.pendingWorktree) this.worktreeSession.cancel(this.pendingWorktree.key);
     if (!invocationId) return;
@@ -1937,7 +1946,12 @@ class GitKeizuView {
       (details.compareWithHash === null ||
         typeof this.commitLookup[details.compareWithHash] === "number")
     ) {
+      const before = base.history?.info;
+      const current = this.getAppliedSearchHistory()?.info;
       if (
+        before?.kind === "verified" &&
+        current?.kind === "verified" &&
+        before.snapshot === current.snapshot &&
         details.hash !== UNCOMMITTED_CHANGES_HASH &&
         details.compareWithHash !== UNCOMMITTED_CHANGES_HASH &&
         !details.loading &&
@@ -1990,14 +2004,7 @@ class GitKeizuView {
     this.worktreeSession.finishRestore();
     this.extraStarts = [];
     this.reloadWorktreeBase = undefined;
-  }
-
-  private cancelWorktreeRestoration(): void {
-    if (!this.worktreeSession.restoration) return;
-    this.clearGraphRequests();
-    this.reloadWorktreeBase = undefined;
-    this.worktreeSession.finishRestore();
-    this.saveState();
+    this.afterWorktreeRestore = undefined;
   }
 
   private clearGraphRequests(): void {
@@ -2011,7 +2018,13 @@ class GitKeizuView {
 
   private exitFileHistory(after?: () => void, reloadBase = true): void {
     this.interruptWorktreeHistory();
-    const base = this.worktreeSession.activeKey ? this.worktreeSession.projection : undefined;
+    const restoring = this.worktreeSession.restoration;
+    if (restoring && reloadBase) {
+      this.afterWorktreeRestore = after;
+      return;
+    }
+    const base =
+      restoring ?? (this.worktreeSession.activeKey ? this.worktreeSession.projection : undefined);
     const bar = document.getElementById(FILE_HISTORY_BAR_ID);
     const focusRow =
       !!base &&
@@ -2026,6 +2039,7 @@ class GitKeizuView {
       return;
     }
     this.clearGraphRequests();
+    this.afterWorktreeRestore = after;
     this.paintWorktreeSnapshot(base, reloadBase);
     const finish = () => {
       if (this.worktreeSession.restoration !== base || this.currentRepo !== base.state.currentRepo)
@@ -2040,7 +2054,9 @@ class GitKeizuView {
       this.reloadWorktreeBase = undefined;
       this.worktreeSession.finishRestore();
       this.saveState();
-      after?.();
+      const next = this.afterWorktreeRestore;
+      this.afterWorktreeRestore = undefined;
+      next?.();
     };
     if (reloadBase) {
       this.reloadWorktreeBase = () => {
@@ -2108,7 +2124,11 @@ class GitKeizuView {
       this.clearGraphRequests();
       mode = "soft";
     }
-    if (mode === "hard" && this.pendingWorktree && this.loadedRepo === this.currentRepo)
+    if (
+      mode === "hard" &&
+      (this.pendingWorktree || this.fileHistory.isActive()) &&
+      this.hasCurrentGraph()
+    )
       mode = "forceRender";
     this.invalidateHistory();
     if (mode === "hard") {
