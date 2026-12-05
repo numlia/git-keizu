@@ -222,12 +222,14 @@
           "type": "integer",
           "default": 300,
           "minimum": 1,
+          "maximum": 2147483646,
           "description": "%config.initialLoadCommits.description%"
         },
         "git-keizu.loadMoreCommits": {
           "type": "integer",
           "default": 100,
           "minimum": 1,
+          "maximum": 2147483646,
           "description": "%config.loadMoreCommits.description%"
         },
         "git-keizu.maxDepthOfRepoSearch": {
