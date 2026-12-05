@@ -468,6 +468,7 @@ function requestFileHistory(entries: string[] | null): void {
   expect(posts().length - before).toBe(1);
   if (entries === null) return;
   dispatch({
+    ...request,
     command: "fileHistory",
     repo: REPO,
     requestId: request!.requestId,

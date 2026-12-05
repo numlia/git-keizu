@@ -164,7 +164,6 @@ export class FileHistoryController {
   private readonly nextBtn: HTMLButtonElement;
   private readonly exitBtn: HTMLButtonElement;
   private nextRequestId: number = FIRST_REQUEST_ID;
-  private latestRequestId: number | null = null;
   private pending: PendingRequest | null = null;
   private state: FileHistoryState | null = null;
   private origin: FocusOrigin | null = null;
@@ -202,19 +201,29 @@ export class FileHistoryController {
     if (this.nextRequestId >= Number.MAX_SAFE_INTEGER) return;
     const requestId = this.nextRequestId;
     this.nextRequestId = requestId + 1;
-    this.latestRequestId = requestId;
     const repo = this.callbacks.getCurrentRepo();
     this.pending = { requestId, repo, anchorHash, filePath };
     this.rememberOrigin();
     this.callbacks.closeFindWidget();
     this.renderBar();
-    sendMessage({ command: "fileHistory", repo, requestId, anchorHash, filePath });
+    sendMessage({
+      command: "fileHistory",
+      viewId: viewState.viewId,
+      repo,
+      requestId,
+      anchorHash,
+      filePath
+    });
   }
 
   public handleResponse(msg: GG.ResponseFileHistory): boolean {
     if (
       this.pending === null ||
-      msg.requestId !== this.latestRequestId ||
+      msg.viewId !== viewState.viewId ||
+      msg.requestId !== this.pending.requestId ||
+      msg.repo !== this.pending.repo ||
+      msg.anchorHash !== this.pending.anchorHash ||
+      msg.filePath !== this.pending.filePath ||
       msg.repo !== this.callbacks.getCurrentRepo()
     ) {
       return false;

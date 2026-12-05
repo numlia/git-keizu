@@ -226,6 +226,19 @@ describe("worktree history session ownership", () => {
     }
   });
   // Case: TC-011
+  it("restages a proof at the latest page depth before installing a filtered graph", () => {
+    const r = new WorktreeReveal(input, file, 100);
+    offer(r, null, true);
+    expect(r.next(1)).toMatchObject({ kind: "confirm", offer: "filters" });
+    r.accept();
+    expect(r.next(1, 400)).toMatchObject({ kind: "apply", serial: 3, depth: 400 });
+    expect(r.next(1, 500)).toBeUndefined();
+    r.receiveGraph({ ...graph, serial: 3 });
+    expect(r.next(1, 500)).toMatchObject({ kind: "apply", serial: 4, depth: 500 });
+    r.receiveGraph({ ...graph, serial: 4 });
+    expect(r.next(1, 500)).toMatchObject({ kind: "install", depth: 500 });
+  });
+  // Case: TC-011
   it("commits a staged result once to its owning generation", () => {
     const r = new WorktreeReveal(input, file, 100);
     offer(r, null);

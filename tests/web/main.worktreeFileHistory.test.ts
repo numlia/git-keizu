@@ -662,6 +662,117 @@ describe("file menu entry on the displayed graph", () => {
 });
 
 describe("returning from a temporary file history graph", () => {
+  // Case: TC-855
+  it("preserves the new document request after the old anchored reply", async () => {
+    open("old");
+    elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
+    const a = last("fileHistory");
+    await boot();
+    branches();
+    graph();
+    open("base");
+    elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
+    const b = last("fileHistory");
+    expect(a.requestId).toBe(b.requestId);
+    dispatch({ ...a, entries: entries("old") });
+    dispatch({ ...b, entries: entries("base") });
+    expect(cursor()).toBe("base");
+  });
+  // Case: TC-854
+  it.each(["probe", "stage"])("retains pages loaded while the %s is pending", (phase) => {
+    const rows = Array.from({ length: 500 }, (_, i) => row(`r${i + 1}`));
+    refresh(rows.slice(0, 300));
+    const key = begin();
+    walk(key, entries("r301"));
+    expect(last("probeWorktreeHistory").input.depth).toBe(300);
+    if (phase === "stage") found(key, 301, "r301");
+    for (const count of [400, 500]) {
+      elem("loadMoreCommitsBtn").click();
+      expect(last("loadCommits").maxCommits).toBe(count);
+      graph(rows.slice(0, count));
+    }
+    if (phase === "probe") found(key, 301, "r301");
+    if (posts("applyWorktreeHistory").length) {
+      stage(key, rows.slice(0, last("applyWorktreeHistory").depth));
+    }
+    expect(cursor()).toBe("r301");
+    elem("loadMoreCommitsBtn").click();
+    expect(last("loadCommits").maxCommits).toBe(600);
+  });
+  // Case: TC-854
+  it.each([1, 2])("requests live working-tree details after refreshing to %i changes", (count) => {
+    const rows = (n: number) => [
+      row("*", { parentHashes: ["readme"], message: `Uncommitted Changes (${n})` }),
+      ...baseRows
+    ];
+    const meta = {
+      head: "readme",
+      history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+    };
+    refresh(rows(1), meta);
+    document.querySelector<HTMLElement>("tr.unsavedChanges")!.click();
+    dispatch({ command: "commitDetails", commitDetails: detail("*") });
+    expect(state().expandedCommit?.loading).toBe(false);
+    const key = begin();
+    walk(key, entries("base"));
+    expect(finish(key)).toEqual(["selected"]);
+    refresh(rows(count), meta);
+    const n = posts("commitDetails").length;
+    exit();
+    if (count !== 1) {
+      branches();
+      graph(rows(count), meta);
+    }
+    expect(state().expandedCommit?.hash).toBe("*");
+    expect(
+      posts("commitDetails")
+        .slice(n)
+        .map((request) => request.commitHash)
+    ).toContain("*");
+    const original = detail("*");
+    const names = count === 1 ? ["renamed.txt"] : ["b.txt", "second.txt"];
+    dispatch({
+      command: "commitDetails",
+      searchKey: last("commitDetails").searchKey,
+      commitDetails: {
+        ...original,
+        fileChanges: names.map((name) => ({
+          ...original.fileChanges[0],
+          newFilePath: name,
+          oldFilePath: name
+        }))
+      }
+    });
+    expect(document.querySelector("tr.unsavedChanges")!.textContent).toContain(
+      `Uncommitted Changes (${count})`
+    );
+    expect(state().expandedCommit?.commitDetails?.fileChanges.map((f) => f.newFilePath)).toEqual(
+      names
+    );
+  });
+  // Case: TC-854
+  it("preserves the active branch filter when a retained entry cannot refresh branches", () => {
+    setFilter("branchSelect", "main");
+    graph();
+    const key = begin({ refresh: true });
+    const req = last("loadBranches");
+    const previous = posts("loadCommits").length;
+    dispatch({
+      command: "loadBranches",
+      requestId: req.requestId,
+      branches: [],
+      head: null,
+      error: true,
+      isRepo: true,
+      hard: req.hard
+    });
+    expect(posts("loadCommits")).toHaveLength(previous);
+    expect(state().selectedBranches).toEqual(["main"]);
+    expect(finish(key)).toEqual(["cancelled"]);
+    expect(elem("statusNotice").textContent).toBe(
+      messages["fileHistory.lookupFailed"].replace("{0}", filename)
+    );
+  });
   // Case: TC-853
   it("paginates the active union and restores with two escapes", () => {
     const key = fullTemp();

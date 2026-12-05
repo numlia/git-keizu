@@ -1345,6 +1345,7 @@ describe("handleMessage fileHistory delegation (S18)", () => {
     // Given: a fileHistory response with entries
     const msg: ResponseMessage = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/repo",
       requestId: 1,
       anchorHash: "abc",
@@ -1375,6 +1376,7 @@ describe("handleMessage fileHistory delegation (S18)", () => {
     // Given: a failure response (entries: null)
     const msg: ResponseMessage = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/repo",
       requestId: 2,
       anchorHash: "abc",
@@ -1396,6 +1398,7 @@ describe("handleMessage fileHistory delegation (S18)", () => {
     // Given: an entry whose type is outside the union
     const msg = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/repo",
       requestId: 3,
       anchorHash: "abc",

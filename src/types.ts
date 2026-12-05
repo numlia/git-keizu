@@ -452,7 +452,11 @@ export type WorktreeHistoryRequest =
   | ({ command: "worktreeHistoryApplied" } & EntryKey)
   | ({ command: "probeWorktreeHistory"; serial: number; input: ProbeInput } & EntryKey)
   | ({ command: "applyWorktreeHistory"; serial: number; proofId: string; depth: number } & EntryKey)
-  | ({ command: "finishWorktreeHistory"; outcome: "selected" | "cancelled" } & EntryKey)
+  | ({
+      command: "finishWorktreeHistory";
+      outcome: "selected" | "cancelled";
+      loaded?: true;
+    } & EntryKey)
   | {
       command: "worktreeHistoryViewAction";
       viewId: string;
@@ -495,18 +499,14 @@ export interface FileHistoryEntry {
 }
 
 export interface RequestFileHistory {
+  viewId: string;
   command: "fileHistory";
   repo: string;
   requestId: number;
   anchorHash: string;
   filePath: string;
 }
-export interface ResponseFileHistory {
-  command: "fileHistory";
-  repo: string;
-  requestId: number;
-  anchorHash: string;
-  filePath: string;
+export interface ResponseFileHistory extends RequestFileHistory {
   entries: FileHistoryEntry[] | null;
 }
 
@@ -533,6 +533,7 @@ export interface RequestLoadBranches {
   hard: boolean;
 }
 export interface ResponseLoadBranches {
+  error?: true;
   command: "loadBranches";
   requestId: string;
   branches: string[];
@@ -566,12 +567,22 @@ export type FileGraphQuery = Pick<
   "repo" | "branches" | "authors" | "showRemoteBranches" | "commitOrdering"
 > & { extraStarts: string[] };
 
+export const MIN_COMMIT_LOAD_COUNT = 1;
+
+export function normalizeCommitLoadCount(value: number, defaultValue: number): number {
+  const count = Number.isFinite(value) ? value : defaultValue;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.max(MIN_COMMIT_LOAD_COUNT, Math.floor(count)));
+}
+
 export function projectHistoryDepth(
   depth: number,
   position: number | null,
   increment: number
 ): number {
-  return position === null ? depth : Math.max(depth, position + increment);
+  return normalizeCommitLoadCount(
+    position === null ? depth : Math.max(depth, position + increment),
+    depth
+  );
 }
 
 export type FileRowEvidence =

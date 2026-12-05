@@ -2619,6 +2619,12 @@ describe("GitKeizuView frontend integration", () => {
       expect(result).toBe(400);
     });
 
+    // Case: TC-219
+    it("converts legacy fractional counts and overflowing page sizes to safe integers", () => {
+      expect(normalize(15.75, 300)).toBe(15);
+      expect(normalize(Number.MAX_SAFE_INTEGER + 4, 300)).toBe(Number.MAX_SAFE_INTEGER);
+    });
+
     it("uses the floor when defaultValue is itself less than 1 (TC-220)", () => {
       // Case: TC-220
       // Given: a corrupted default and a non-finite incoming value
@@ -10374,6 +10380,7 @@ describe("File history integration (S50 / S63 / S66)", () => {
       // Given: a fileHistory response message
       const response = {
         command: "fileHistory",
+        viewId: "graph-document",
         repo: TEST_REPO,
         requestId: 1,
         anchorHash: COMMIT_HASH_1,

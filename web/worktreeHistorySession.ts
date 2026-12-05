@@ -85,6 +85,7 @@ export class WorktreeReveal {
   private graph?: Extract<GraphReply["result"], { kind: "ready" }>;
   private depth: number;
   private applyGeneration?: number;
+  private applyDepth?: number;
 
   constructor(
     readonly base: ProbeInput,
@@ -128,7 +129,7 @@ export class WorktreeReveal {
     } else this.failure = message.result.kind;
   }
 
-  public next(generation: number): RevealStep | undefined {
+  public next(generation: number, currentDepth = this.base.depth): RevealStep | undefined {
     if (this.failure) return { kind: "finish", reason: this.failure };
     if (this.phase === "candidate") {
       const candidate = this.candidates[this.index];
@@ -140,8 +141,13 @@ export class WorktreeReveal {
           : { query: candidate.query, depth: this.base.depth, prefix: null, appliedRows: null };
       return { kind: "probe", input, serial: ++this.serial };
     }
+    if (this.found && currentDepth > this.depth) {
+      if (this.depth <= SEARCH_CONFIRMATION_DEPTH && currentDepth > SEARCH_CONFIRMATION_DEPTH)
+        this.offers.push("depth");
+      this.depth = currentDepth;
+    }
     if (this.phase === "staged" && this.graph && this.found) {
-      if (this.applyGeneration === generation) {
+      if (this.applyGeneration === generation && this.applyDepth === this.depth) {
         this.phase = "finished";
         return { kind: "install", query: this.found.query, depth: this.depth, graph: this.graph };
       }
@@ -155,6 +161,7 @@ export class WorktreeReveal {
       }
       this.phase = "applying";
       this.applyGeneration = generation;
+      this.applyDepth = this.depth;
       return {
         kind: "apply",
         proofId: this.found.proofId,

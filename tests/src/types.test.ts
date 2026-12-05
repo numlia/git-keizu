@@ -1377,6 +1377,7 @@ describe("file history message and entry contract (S9)", () => {
     // Given: a complete request assigned to both types
     const request: RequestFileHistory = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/r",
       requestId: 1,
       anchorHash: "abc",
@@ -1399,6 +1400,7 @@ describe("file history message and entry contract (S9)", () => {
     // @ts-expect-error requestId is mandatory for the freshness echo
     const missing: RequestFileHistory = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/r",
       anchorHash: "abc",
       filePath: "src/a.txt"
@@ -1413,6 +1415,7 @@ describe("file history message and entry contract (S9)", () => {
     // Given: a failure response assigned to both types
     const response: ResponseFileHistory = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/r",
       requestId: 1,
       anchorHash: "abc",
@@ -1435,6 +1438,7 @@ describe("file history message and entry contract (S9)", () => {
     // Given: a no-history response
     const response: ResponseFileHistory = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/r",
       requestId: 2,
       anchorHash: "abc",
@@ -1456,6 +1460,7 @@ describe("file history message and entry contract (S9)", () => {
     // @ts-expect-error entries must not be optional
     const missing: ResponseFileHistory = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/r",
       requestId: 1,
       anchorHash: "abc",
@@ -1471,6 +1476,7 @@ describe("file history message and entry contract (S9)", () => {
     // Given: a response literal with undefined entries
     const invalid: ResponseFileHistory = {
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: "/r",
       requestId: 1,
       anchorHash: "abc",

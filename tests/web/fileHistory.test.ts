@@ -98,6 +98,7 @@ function entry(hash: string, overrides: Partial<GG.FileHistoryEntry> = {}): GG.F
 function response(overrides: Partial<GG.ResponseFileHistory> = {}): GG.ResponseFileHistory {
   return {
     command: "fileHistory",
+    viewId: "file-history-test",
     repo: REPO,
     requestId: 1,
     anchorHash: ANCHOR,
@@ -290,6 +291,7 @@ function expectMovedTo(h: Harness, before: ObservedState, hash: string, position
 }
 
 beforeEach(() => {
+  vi.stubGlobal("viewState", { viewId: "file-history-test" });
   vi.mocked(vscode.postMessage).mockClear();
   vi.mocked(showErrorDialog).mockClear();
 });
@@ -353,10 +355,11 @@ describe("FileHistoryController.request() (S2)", () => {
     // When: a request is made
     h.controller.request("abc", FILE_PATH);
 
-    // Then: exactly one fileHistory message with the four fields and requestId 1
+    // Then: exactly one fileHistory message with the originating document and requestId 1
     expect(vscode.postMessage).toHaveBeenCalledTimes(1);
     expect(vscode.postMessage).toHaveBeenCalledWith({
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: REPO,
       requestId: 1,
       anchorHash: "abc",
@@ -1528,10 +1531,8 @@ describe("FileHistoryController.navigate() around requests and exit (S10)", () =
     // Given: fixture A with current at h1, and a request for another file that failed
     const h = activateFixtureA();
     h.controller.handleCommitRowClick("h1");
-    requestSwitch(h);
-    h.controller.handleResponse(
-      response({ requestId: SWITCH_REQUEST_ID, filePath: OTHER_FILE_PATH, entries: null })
-    );
+    const request = requestSwitch(h);
+    h.controller.handleResponse({ ...request, entries: null });
     const before = observe(h);
 
     // When: the key path moves down

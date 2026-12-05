@@ -127,11 +127,6 @@ vi.mock("node:crypto", async (importOriginal) => ({
 }));
 
 vi.mock("../../src/config", () => ({
-  MIN_COMMIT_LOAD_COUNT: 1,
-  normalizeCommitLoadCount: (value: number, defaultValue: number) => {
-    const count = Number.isFinite(value) ? value : defaultValue;
-    return Math.max(1, count);
-  },
   getConfig: vi.fn(() => ({
     gitPath: () => "git",
     dateType: () => "Author Date",
@@ -1819,20 +1814,85 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       expect(mocks.repoFileWatcherStart).toHaveBeenCalledExactlyOnceWith([`${SCM_REPO}/.git`]);
     });
     // Case: TC-446
+    it.each(["fractional probe", "foreign start", "fractional apply"])(
+      "terminates an owned request with %s",
+      async (fault) => {
+        const key = await bound();
+        await send("worktreeHistoryApplied", key);
+        const input =
+          fault === "fractional probe"
+            ? { ...probeInput, depth: 300.5 }
+            : fault === "foreign start"
+              ? { ...probeInput, query: { ...query, extraStarts: ["foreign"] } }
+              : probeInput;
+        await send("probeWorktreeHistory", { ...key, serial: 1, input });
+        if (fault === "fractional apply") {
+          await send("applyWorktreeHistory", { ...key, serial: 2, proofId: "proof", depth: 300.5 });
+          expect(last("worktreeHistoryGraph").result).toEqual({ kind: "error" });
+          expect(data.materializeFileHistory).not.toHaveBeenCalled();
+        } else {
+          expect(last("worktreeHistoryProbe").result).toEqual({ kind: "error" });
+          expect(data.probeFileHistory).not.toHaveBeenCalled();
+        }
+      }
+    );
+    // Case: TC-446
+    it("drops anchored history sent by the document present during HTML rebuild", async () => {
+      await show(deps);
+      const oldId = await ready();
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      const oldHtml = panel.webview.html;
+      const htmlReady = createDeferred(),
+        historyReady = createDeferred();
+      vi.mocked(deps.mockExtensionState.waitForAvatarStorage).mockImplementationOnce(async () => {
+        await htmlReady.promise;
+      });
+      mocks.configChangeHandler.current!({
+        affectsConfiguration: (s: string) => s === "git-keizu.dateType"
+      });
+      expect(panel.webview.html).toBe(oldHtml);
+      data.getFileHistory.mockImplementationOnce(async () => {
+        await historyReady.promise;
+        return rows;
+      });
+      const oldWalk = send("fileHistory", {
+        viewId: oldId,
+        repo: SCM_REPO,
+        requestId: 1,
+        anchorHash: file.originHash,
+        filePath: "old.ts"
+      });
+      htmlReady.resolve();
+      await vi.waitFor(() => expect(panel.webview.html).not.toBe(oldHtml));
+      expect(await ready()).not.toBe(oldId);
+      historyReady.resolve();
+      await oldWalk;
+      expect(events("fileHistory")).toHaveLength(0);
+    });
+    // Case: TC-446
+    it("stages at the depth of an ordinary page loaded during the probe", async () => {
+      const key = await bound();
+      await send("worktreeHistoryApplied", key);
+      await send("probeWorktreeHistory", { ...key, serial: 1, input: probeInput });
+      await send("loadCommits", { ...query, maxCommits: 500, hard: false });
+      await send("applyWorktreeHistory", { ...key, serial: 2, proofId: "proof", depth: 500 });
+      expect(data.materializeFileHistory).toHaveBeenCalledExactlyOnceWith(
+        "proof",
+        500,
+        expect.any(AbortSignal)
+      );
+    });
+    // Case: TC-446
     it("binds probes and graph proofs to the captured entry", async () => {
       const key = await bound();
       await send("worktreeHistoryApplied", key);
       const probe = { ...key, serial: 1, input: probeInput };
       for (const field of ["viewId", "invocationId", "repo", "originHash", "serial"])
         await send("probeWorktreeHistory", { ...probe, [field]: "wrong" });
-      await send("probeWorktreeHistory", {
-        ...probe,
-        input: { ...probeInput, query: { ...query, extraStarts: ["foreign"] } }
-      });
       expect(data.probeFileHistory).not.toHaveBeenCalled();
       await send("probeWorktreeHistory", probe);
       const apply = { ...key, serial: 2, depth: 300, proofId: "proof" };
-      for (const field of ["proofId", "serial", "depth", "viewId"])
+      for (const field of ["proofId", "serial", "viewId"])
         await send("applyWorktreeHistory", { ...apply, [field]: "wrong" });
       expect(data.materializeFileHistory).not.toHaveBeenCalled();
       await send("applyWorktreeHistory", apply);
@@ -4822,6 +4882,7 @@ describe("GitKeizuView loadBranches watcher orchestration", () => {
       head: null,
       requestId: "open-b",
       hard: false,
+      error: true,
       isRepo: false
     });
   });
@@ -5781,9 +5842,12 @@ describe("GitKeizuView fileHistory routing (S34)", () => {
     }
   ];
 
+  let viewId: string;
+
   function fileHistoryRequest(overrides: Record<string, unknown>): Record<string, unknown> {
     return {
       command: "fileHistory",
+      viewId,
       repo: TEST_REPO,
       requestId: 5,
       anchorHash: "abc",
@@ -5796,7 +5860,7 @@ describe("GitKeizuView fileHistory routing (S34)", () => {
     return sentMessages("fileHistory") as unknown as Record<string, unknown>[];
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     mocks.messageHandler.current = null;
     GitKeizuView.currentPanel = undefined;
@@ -5822,7 +5886,7 @@ describe("GitKeizuView fileHistory routing (S34)", () => {
       checkReposExist: vi.fn()
     } as unknown as RepoManager;
 
-    GitKeizuView.createOrShow(
+    await GitKeizuView.createOrShow(
       "/test/extension",
       mockDataSource,
       mockExtensionState,
@@ -5830,6 +5894,9 @@ describe("GitKeizuView fileHistory routing (S34)", () => {
       mockRepoManager,
       savedDiffs
     );
+    const panel = vi.mocked(vscode.window.createWebviewPanel).mock.results.at(-1)!.value;
+    await vi.waitFor(() => expect(panel.webview.html).toContain("var viewState"));
+    viewId = JSON.parse(panel.webview.html.match(/var viewState = (.+?);/)![1]).viewId;
   });
 
   afterEach(() => {
@@ -5932,14 +5999,15 @@ describe("GitKeizuView fileHistory routing (S34)", () => {
     expect(mocks.getFileHistory).toHaveBeenCalledWith(TEST_REPO, "abc", "src/a.txt");
   });
 
-  it("echoes the four request fields on the response (TC-181)", async () => {
+  it("echoes the document and request fields on the response (TC-181)", async () => {
     // Case: TC-181
     // Given: the same request
     // When: the message is received
     await mocks.messageHandler.current!(fileHistoryRequest({}));
 
-    // Then: repo, requestId, anchorHash and filePath match the request
+    // Then: the document, repo, request, anchor and path identify the pending lookup
     const response = fileHistoryResponses()[0];
+    expect(response.viewId).toBe(viewId);
     expect(response.repo).toBe(TEST_REPO);
     expect(response.requestId).toBe(5);
     expect(response.anchorHash).toBe("abc");

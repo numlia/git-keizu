@@ -412,6 +412,7 @@ function startFileHistory(): void {
     | undefined;
   expect(request, "fileHistory request").toBeDefined();
   dispatch({
+    ...request,
     command: "fileHistory",
     repo: REPO,
     requestId: request!.requestId,
@@ -461,6 +462,7 @@ beforeAll(async () => {
     '<ul id="contextMenu"></ul><div id="dialogBacking"></div><div id="dialog"></div>'
   ].join("");
   (globalThis as Record<string, unknown>).viewState = {
+    viewId: "path-highlight-test",
     repos: {
       [REPO]: { columnWidths: null, recentActions: [] },
       [OTHER_REPO]: { columnWidths: null, recentActions: [] }

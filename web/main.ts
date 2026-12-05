@@ -1,4 +1,9 @@
-import { isWorktreeHistoryMatch, projectHistoryDepth, sameEntryKey } from "../src/types";
+import {
+  isWorktreeHistoryMatch,
+  normalizeCommitLoadCount,
+  projectHistoryDepth,
+  sameEntryKey
+} from "../src/types";
 import { BranchCleanupPanel } from "./branchCleanupPanel";
 import { getBranchLabels } from "./branchLabels";
 import { buildCommitContextMenuItems } from "./commitMenu";
@@ -97,14 +102,9 @@ import { mainWorktreePath } from "./worktreeSuggestion";
 
 const FLASH_ANIMATION_DURATION_MS = 850;
 const VIEWPORT_BUFFER_ROWS = 8;
-export const MIN_COMMIT_LOAD_COUNT = 1;
+export { MIN_COMMIT_LOAD_COUNT, normalizeCommitLoadCount } from "../src/types";
 const LOADED_FIND_GENERATION = 0;
 export { SEARCH_CONFIRMATION_DEPTH };
-
-export function normalizeCommitLoadCount(value: number, defaultValue: number): number {
-  const count = Number.isFinite(value) ? value : defaultValue;
-  return Math.max(MIN_COMMIT_LOAD_COUNT, count);
-}
 
 const SCROLL_PADDING_TOP = 8;
 const SCROLL_ROW_HEIGHT = 32;
@@ -1062,8 +1062,16 @@ class GitKeizuView {
     const active = this.activeBranchRequest;
     if (active === null || response.requestId !== active.id) return;
     this.activeBranchRequest = null;
+    if (response.error && this.pendingWorktree) {
+      this.stopWorktreeReveal("error");
+      if (!response.isRepo) active.onLoaded(false, false);
+      this.flushPendingLoadBranchesAndCommits();
+      return;
+    }
     const changed =
-      response.isRepo && this.updateBranches(response.branches, response.head, response.hard);
+      !response.error &&
+      response.isRepo &&
+      this.updateBranches(response.branches, response.head, response.hard);
     active.onLoaded(changed, response.isRepo);
     this.flushPendingLoadBranchesAndCommits();
   }
@@ -1532,7 +1540,7 @@ class GitKeizuView {
       this.finishWorktreeHistory(pending.key, "cancelled");
       return;
     }
-    if (!pending.reveal) {
+    if (!pending.reveal || applied.requestedCount > pending.reveal.base.depth) {
       const hashes = new Set(pending.entries.map((entry) => entry.hash));
       const winner = this.commits.find((row) => isWorktreeHistoryMatch(row, hashes));
       if (winner) {
@@ -1577,7 +1585,7 @@ class GitKeizuView {
     file: GG.WorktreeFile,
     reveal: WorktreeReveal
   ): void {
-    const step = reveal.next(this.historyGeneration);
+    const step = reveal.next(this.historyGeneration, this.maxCommits);
     if (!step) return;
     switch (step.kind) {
       case "probe":
@@ -1694,7 +1702,7 @@ class GitKeizuView {
     if (focusList) row.focus({ preventScroll: true });
     this.worktreeSession.select(pending.key, temporary);
     this.saveState();
-    this.finishWorktreeHistory(pending.key, "selected");
+    this.finishWorktreeHistory(pending.key, "selected", !temporary && !!pending.reveal);
     return true;
   }
 
@@ -1756,13 +1764,22 @@ class GitKeizuView {
     );
   }
 
-  private finishWorktreeHistory(key: GG.EntryKey, outcome: "selected" | "cancelled"): void {
+  private finishWorktreeHistory(
+    key: GG.EntryKey,
+    outcome: "selected" | "cancelled",
+    loaded = false
+  ): void {
     this.worktreeSession.cancel(key);
     this.pendingWorktree = undefined;
     this.closeWorktreeConfirmation();
     if (outcome === "selected") this.announceStatus("");
     this.dismissedWorktree = key.invocationId;
-    sendMessage({ command: "finishWorktreeHistory", ...key, outcome });
+    sendMessage({
+      command: "finishWorktreeHistory",
+      ...key,
+      outcome,
+      ...(loaded ? { loaded: true as const } : {})
+    });
   }
 
   private acknowledgeWorktreeGraph(): boolean {
@@ -1878,7 +1895,13 @@ class GitKeizuView {
       (details.compareWithHash === null ||
         typeof this.commitLookup[details.compareWithHash] === "number")
     ) {
-      if (!details.loading && details.commitDetails && details.fileTree) {
+      if (
+        details.hash !== UNCOMMITTED_CHANGES_HASH &&
+        details.compareWithHash !== UNCOMMITTED_CHANGES_HASH &&
+        !details.loading &&
+        details.commitDetails &&
+        details.fileTree
+      ) {
         this.restoreExpandedCommit({
           ...details,
           commitDetails: details.commitDetails,

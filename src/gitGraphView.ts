@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import { AvatarManager } from "./avatarManager";
-import { getConfig, MIN_COMMIT_LOAD_COUNT, normalizeCommitLoadCount } from "./config";
+import { getConfig } from "./config";
 import { COMMIT_ORDER_FLAGS, DataSource } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
@@ -24,6 +24,8 @@ import {
   GitFileChangeType,
   GitKeizuViewState,
   GitRepoSet,
+  MIN_COMMIT_LOAD_COUNT,
+  normalizeCommitLoadCount,
   type ProbeInput,
   type ProbeResult,
   projectHistoryDepth,
@@ -115,6 +117,7 @@ interface WorktreeLaunch {
   key?: EntryKey;
   entries?: FileHistoryEntry[] | null;
   serial: number;
+  pagedDepth?: number;
   proof?: { found: Extract<ProbeResult, { kind: "found" }>; depth: number };
 }
 
@@ -409,8 +412,17 @@ export class GitKeizuView {
     const { key, file } = launch;
     if (msg.command === "finishWorktreeHistory") {
       if (msg.outcome === "selected") {
-        if (launch.phase !== "ready" && (launch.phase !== "entries" || launch.serial !== 0)) return;
-        const starts = launch.proof?.found.query.extraStarts ?? this.worktreeStarts(file.repo);
+        const loaded = msg.loaded && !!launch.entries?.length;
+        if (
+          !loaded &&
+          launch.phase !== "ready" &&
+          (launch.phase !== "entries" || launch.serial !== 0)
+        )
+          return;
+        const starts =
+          !loaded && launch.proof
+            ? launch.proof.found.query.extraStarts
+            : this.worktreeStarts(file.repo);
         this.activeWorktree = { key, starts };
       }
       GitKeizuView.launch = undefined;
@@ -420,12 +432,18 @@ export class GitKeizuView {
     if (msg.command === "probeWorktreeHistory" || msg.command === "applyWorktreeHistory") {
       if (msg.serial !== launch.serial + 1 || !Number.isSafeInteger(msg.serial)) return;
       if (msg.command === "probeWorktreeHistory") {
-        if (
-          launch.phase !== "entries" ||
-          !launch.entries?.length ||
-          !validFileProbe(msg.input, file, this.worktreeStarts(file.repo))
-        )
+        if (launch.phase !== "entries" || !launch.entries?.length) return;
+        if (!validFileProbe(msg.input, file, this.worktreeStarts(file.repo))) {
+          launch.serial = msg.serial;
+          launch.phase = "ended";
+          this.sendMessage({
+            command: "worktreeHistoryProbe",
+            ...key,
+            serial: msg.serial,
+            result: { kind: "error" }
+          });
           return;
+        }
         launch.serial = msg.serial;
         launch.phase = "probing";
         let result: ProbeResult;
@@ -452,12 +470,24 @@ export class GitKeizuView {
         if (
           (launch.phase !== "found" && launch.phase !== "ready") ||
           !proof ||
-          msg.proofId !== proof.found.proofId ||
-          msg.depth !== proof.depth ||
-          !Number.isSafeInteger(msg.depth)
+          msg.proofId !== proof.found.proofId
         )
           return;
         launch.serial = msg.serial;
+        if (
+          !Number.isSafeInteger(msg.depth) ||
+          (msg.depth !== proof.depth && msg.depth !== Math.max(proof.depth, launch.pagedDepth ?? 0))
+        ) {
+          launch.phase = "ended";
+          this.sendMessage({
+            command: "worktreeHistoryGraph",
+            ...key,
+            serial: msg.serial,
+            proofId: msg.proofId,
+            result: { kind: "error" }
+          });
+          return;
+        }
         launch.phase = "applying";
         const result = await this.stageFileGraph(
           proof.found.query,
@@ -812,14 +842,18 @@ export class GitKeizuView {
               this.avatarManager.fetchAvatarImage(msg.email, msg.repo, msg.commits);
               break;
             case "fileHistory":
-              if (Number.isSafeInteger(msg.requestId) && msg.requestId > 0) {
-                const documentId = this.viewId;
+              if (
+                this.viewId &&
+                msg.viewId === this.viewId &&
+                Number.isSafeInteger(msg.requestId) &&
+                msg.requestId > 0
+              ) {
                 const entries = await this.dataSource.getFileHistory(
                   msg.repo,
                   msg.anchorHash,
                   msg.filePath
                 );
-                if (documentId && documentId === this.viewId) this.sendMessage({ ...msg, entries });
+                if (msg.viewId === this.viewId) this.sendMessage({ ...msg, entries });
               }
               break;
             case "checkoutBranch": {
@@ -954,6 +988,14 @@ export class GitKeizuView {
                     !!this.activeWorktree &&
                     sameEntryKey(msg.worktreeOwner, this.activeWorktree.key)));
               if (!ownsStarts()) break;
+              const launch = GitKeizuView.launch;
+              if (
+                launch?.key?.repo === msg.repo &&
+                launch.key.viewId === this.viewId &&
+                Number.isSafeInteger(msg.maxCommits)
+              ) {
+                launch.pagedDepth = Math.max(launch.pagedDepth ?? 0, msg.maxCommits);
+              }
               if (msg.pageToken !== undefined) {
                 const page = await this.dataSource.getNextHistoryPage(msg);
                 if (!ownsStarts()) break;
@@ -1256,6 +1298,7 @@ export class GitKeizuView {
       branches: data.branches,
       head: data.head,
       hard: msg.hard,
+      ...(data.error ? { error: true as const } : {}),
       isRepo
     });
     if (this.currentRepo !== msg.repo) {
