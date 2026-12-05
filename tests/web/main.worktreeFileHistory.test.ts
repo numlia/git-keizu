@@ -687,6 +687,51 @@ describe("returning from a temporary file history graph", () => {
     ).toHaveLength(1);
   });
   // Case: TC-854
+  it.each([
+    [0, 1],
+    [1, 0],
+    [1, 2]
+  ])(
+    "restores the current working-tree row after the count changes from %i to %i",
+    (before, after) => {
+      const rows = (count: number) =>
+        count
+          ? [
+              row("*", { parentHashes: ["readme"], message: `Uncommitted Changes (${count})` }),
+              ...baseRows
+            ]
+          : baseRows;
+      const metadata = {
+        head: "readme",
+        history: { kind: "verified", snapshot: "refs", hashes: ids(baseRows), requestedCount: 300 }
+      };
+      refresh(rows(before), metadata);
+      open("base");
+      elem("scrollContainer").scrollTop = 75;
+      const key = begin();
+      walk(key, entries("base", "old"));
+      expect(finish(key)).toEqual(["selected"]);
+      refresh(rows(after), metadata);
+      const branchReads = posts("loadBranches").length;
+      exit();
+      if (posts("loadBranches").length > branchReads) {
+        branches();
+        graph(rows(after), metadata);
+      }
+      expect(state()).toMatchObject({
+        commits: rows(after),
+        maxCommits: 300,
+        rowTarget: { hash: "base" },
+        scrollTop: 75,
+        expandedCommit: { hash: "base" }
+      });
+      const workingRow = document.querySelector("tr.unsavedChanges");
+      if (after) expect(workingRow?.textContent).toContain(`Uncommitted Changes (${after})`);
+      else expect(workingRow).toBeNull();
+    }
+  );
+
+  // Case: TC-854
   it("restores target scroll and details after a depth-only entry", () => {
     mounted("base")!.focus();
     open("base");

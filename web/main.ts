@@ -1945,9 +1945,12 @@ class GitKeizuView {
   }
 
   private needsWorktreeBaseReload(base: WorktreeViewSnapshot): boolean {
+    const workingRowMessage = (commits: GG.GitCommitNode[]) =>
+      commits[0]?.hash === UNCOMMITTED_CHANGES_HASH ? commits[0].message : undefined;
     if (
       this.activeBranchRequest ||
       this.activeHistoryRequest ||
+      workingRowMessage(this.commits) !== workingRowMessage(base.state.commits) ||
       this.getEffectiveCommitOrdering() !== base.query.commitOrdering
     )
       return true;
