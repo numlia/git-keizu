@@ -219,13 +219,13 @@
           "description": "%config.graphStyle.description%"
         },
         "git-keizu.initialLoadCommits": {
-          "type": "number",
+          "type": "integer",
           "default": 300,
           "minimum": 1,
           "description": "%config.initialLoadCommits.description%"
         },
         "git-keizu.loadMoreCommits": {
-          "type": "number",
+          "type": "integer",
           "default": 100,
           "minimum": 1,
           "description": "%config.loadMoreCommits.description%"
