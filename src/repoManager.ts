@@ -192,7 +192,7 @@ export class RepoManager {
   public async registerRepoFromUri(uri: vscode.Uri, signal?: AbortSignal): Promise<void> {
     const repoPath = getPathFromUri(uri);
     if (signal?.aborted || repoPath in this.repos) return;
-    const isRepo = await this.dataSource.isGitRepository(repoPath);
+    const isRepo = await this.dataSource.isGitRepository(repoPath, signal);
     if (isRepo && !signal?.aborted && !(repoPath in this.repos)) {
       this.addRepo(repoPath);
       this.sendRepos();

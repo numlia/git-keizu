@@ -411,7 +411,7 @@ describe("resolving and traversing the committed file", () => {
     git(repo, "mv", "old", "new");
     const head = commit(repo);
     const merged = await createMergeBirth();
-    for (const stop of ["branch", "--show-toplevel", "old", "--merges", "--parents"]) {
+    for (const stop of ["--git-dir", "branch", "--show-toplevel", "old", "--merges", "--parents"]) {
       const controller = new AbortController();
       let paused: ReturnType<(typeof ds)["spawnGitChild"]> | undefined;
       const reads = children((args) => {
@@ -421,7 +421,9 @@ describe("resolving and traversing the committed file", () => {
           return paused;
         }
       });
-      if (stop === "branch")
+      if (stop === "--git-dir")
+        expect(await ds.isGitRepository(repo, controller.signal)).toBe(false);
+      else if (stop === "branch")
         expect((await ds.getBranches(repo, true, controller.signal)).error).toBe(true);
       else if (stop === "--show-toplevel")
         expect(await resolveFile("new", controller.signal)).toEqual({ kind: "error" });
@@ -555,6 +557,39 @@ describe("checked graph candidates", () => {
       });
     }
   });
+  // Case: TC-440
+  it.skipIf(process.platform === "win32").each([true, false])(
+    "reads a delimiter inside the legacy main worktree path with linked checkout %s",
+    async (withLinked) => {
+      const main = join(root, "main\n\nworktree checkout");
+      await rename(repo, main);
+      repo = main;
+      await put("target");
+      const match = commit(repo);
+      commit(repo);
+      const checkouts = [main];
+      if (withLinked) {
+        const linked = join(root, "linked");
+        git(main, "worktree", "add", "-qb", "linked", linked);
+        checkouts.push(linked);
+      }
+      intercept((args) =>
+        args[0] === "worktree" && args.includes("-z")
+          ? { kind: "exit", code: 129, stdout: "", stderr: "error: unknown switch `z'\n" }
+          : undefined
+      );
+      for (const cwd of checkouts) {
+        const query = { ...base(), repo: cwd };
+        const load = await graph(query, 1);
+        expect(load.worktrees.branches.main.path).toBe(main);
+        expect(await probe([match], query, fresh(), 1, checked(load))).toMatchObject({
+          kind: "found",
+          hash: match,
+          position: 2
+        });
+      }
+    }
+  );
   // Case: TC-436
   it("distinguishes a failed ordinary log from a verified empty author filter", async () => {
     commit(repo);

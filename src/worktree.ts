@@ -99,7 +99,11 @@ export function parseCheckedWorktreeList(
 }
 
 /** Old Git prints paths verbatim. Its administrative backlinks delimit the linked records. */
-export function parseLegacyWorktreeList(stdout: string, linkedPaths: ReadonlySet<string>) {
+export function parseLegacyWorktreeList(
+  stdout: string,
+  mainPath: string,
+  linkedPaths: ReadonlySet<string>
+) {
   if (!stdout.endsWith("\n\n")) return parseCheckedWorktreeList("");
   let remaining = stdout.slice(0, -2);
   const links = new Set(linkedPaths);
@@ -119,9 +123,8 @@ export function parseLegacyWorktreeList(stdout: string, linkedPaths: ReadonlySet
       links.delete(pathname);
       remaining = prefix.slice(0, -`\n\nworktree ${pathname}`.length);
     } else {
-      if (!prefix.startsWith(WORKTREE_FIELD_PREFIX) || prefix.includes("\n\nworktree "))
-        return parseCheckedWorktreeList("");
-      pathname = prefix.slice(WORKTREE_FIELD_PREFIX.length);
+      if (prefix !== `worktree ${mainPath}`) return parseCheckedWorktreeList("");
+      pathname = mainPath;
       remaining = "";
     }
     records.push([`worktree ${pathname}`, ...attributes[0].slice(1).split("\n")].join("\0"));

@@ -886,8 +886,8 @@ export class DataSource {
     );
   }
 
-  public isGitRepository(path: string) {
-    return this.spawnGit<boolean>(["rev-parse", "--git-dir"], path, () => true, false);
+  public isGitRepository(path: string, signal?: AbortSignal) {
+    return this.spawnGit<boolean>(["rev-parse", "--git-dir"], path, () => true, false, signal);
   }
 
   public async getRepositoryStateWatchPaths(repo: string): Promise<string[]> {
@@ -1306,7 +1306,11 @@ export class DataSource {
     ) {
       const [legacy, gitPath] = await Promise.all([
         this.spawnGitProcess(args, repo, signal),
-        this.spawnGitProcess(["rev-parse", "--git-path", "worktrees"], repo, signal)
+        this.spawnGitProcess(
+          ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          repo,
+          signal
+        )
       ]);
       if (
         legacy.kind !== "exit" ||
@@ -1317,7 +1321,11 @@ export class DataSource {
         !gitPath.stdout.endsWith("\n")
       )
         return parseCheckedWorktreeList("");
-      const admin = path.resolve(repo, gitPath.stdout.slice(0, -1));
+      const commonDir = gitPath.stdout.slice(0, -1);
+      if (!path.isAbsolute(commonDir)) return parseCheckedWorktreeList("");
+      // Legacy Git strips the final /.git from the canonical common directory for its first record.
+      const mainPath = commonDir.replace(/\/\.git$/, "");
+      const admin = path.join(commonDir, "worktrees");
       try {
         const links = new Set<string>();
         for (const entry of await readdir(admin, { withFileTypes: true })) {
@@ -1330,10 +1338,11 @@ export class DataSource {
           const linked = path.dirname(path.resolve(dir, gitdir));
           links.add(process.platform === "win32" ? linked.split(path.sep).join("/") : linked);
         }
-        return parseLegacyWorktreeList(legacy.stdout, links);
+        return parseLegacyWorktreeList(legacy.stdout, mainPath, links);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT")
-          return parseLegacyWorktreeList(legacy.stdout, new Set());
+        const fsError = error as NodeJS.ErrnoException;
+        if (fsError.code === "ENOENT" && fsError.path === admin)
+          return parseLegacyWorktreeList(legacy.stdout, mainPath, new Set());
         return parseCheckedWorktreeList("");
       }
     }
@@ -2064,20 +2073,13 @@ export class DataSource {
   }
 
   private async getHistoryAncestryFiles(repo: string, signal?: AbortSignal) {
-    const args = HISTORY_ANCESTRY_FILES.flatMap((file) => ["--git-path", file]);
-    const locations = await this.runGitQuery(["rev-parse", ...args], repo, signal);
-    if (locations.kind !== "ok") return null;
-    // rev-parse emits one path per line. A newline in a path makes this result ambiguous.
-    const files = locations.stdout.split("\n");
-    if (
-      files.pop() !== "" ||
-      files.length !== HISTORY_ANCESTRY_FILES.length ||
-      files.includes("")
-    ) {
-      return null;
-    }
     const contents = await Promise.all(
-      files.map(async (file) => {
+      HISTORY_ANCESTRY_FILES.map(async (name) => {
+        // A path can contain newlines. Request each location separately to preserve its bytes.
+        const location = await this.runGitQuery(["rev-parse", "--git-path", name], repo, signal);
+        if (location.kind !== "ok" || !location.stdout.endsWith("\n") || location.stdout.length < 2)
+          return null;
+        const file = location.stdout.slice(0, -1);
         try {
           return await readFile(path.resolve(repo, file), "utf8");
         } catch (error) {

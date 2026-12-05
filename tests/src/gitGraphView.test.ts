@@ -1634,9 +1634,16 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
           file: { ...file, repo: SIBLING_REPO }
         });
         const first = read(vscode.Uri.file(`${SIBLING_REPO}/x.ts`));
-        await vi.waitFor(() => expect(registry.isGitRepository).toHaveBeenCalledWith(SIBLING_REPO));
+        await vi.waitFor(() =>
+          expect(registry.isGitRepository).toHaveBeenCalledWith(
+            SIBLING_REPO,
+            expect.any(AbortSignal)
+          )
+        );
+        const signal = registry.isGitRepository.mock.calls[0][1] as AbortSignal;
         if (action === "supersede") await read();
         else await read(null);
+        expect(signal.aborted).toBe(true);
         checking.resolve();
         await first;
         if (action === "supersede") {

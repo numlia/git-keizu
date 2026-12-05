@@ -59,7 +59,7 @@ describe("RepoManager lifecycle and public state flows", () => {
       await manager.registerRepoFromUri(asRegisterUri(newRepo));
 
       // Then: addRepo is called for the path and sendRepos notifies downstream consumers once
-      expect(dataSource.isGitRepository).toHaveBeenCalledWith(newRepo);
+      expect(dataSource.isGitRepository).toHaveBeenCalledWith(newRepo, undefined);
       expect(addRepoSpy).toHaveBeenCalledWith(newRepo);
       expect(sendReposSpy).toHaveBeenCalledTimes(1);
       expect(manager.getRepos()).toEqual({ [newRepo]: createRepoState() });
@@ -79,10 +79,29 @@ describe("RepoManager lifecycle and public state flows", () => {
       await manager.registerRepoFromUri(asRegisterUri(nonRepo));
 
       // Then: Registration is skipped and no notification is sent
-      expect(dataSource.isGitRepository).toHaveBeenCalledWith(nonRepo);
+      expect(dataSource.isGitRepository).toHaveBeenCalledWith(nonRepo, undefined);
       expect(addRepoSpy).not.toHaveBeenCalled();
       expect(sendReposSpy).not.toHaveBeenCalled();
       expect(manager.getRepos()).toEqual({});
+    });
+
+    it("cancels the repository check before adding or notifying", async () => {
+      // Case: TC-002
+      const { dataSource, manager } = createManager();
+      const notify = vi.spyOn(manager as RepoManagerWithPrivate, "sendRepos");
+      const controller = new AbortController();
+      dataSource.isGitRepository.mockImplementationOnce(
+        (_repo, signal: AbortSignal) =>
+          new Promise<boolean>((resolve) =>
+            signal.addEventListener("abort", () => resolve(false), { once: true })
+          )
+      );
+      const result = manager.registerRepoFromUri(asRegisterUri("/new"), controller.signal);
+      expect(dataSource.isGitRepository).toHaveBeenCalledWith("/new", controller.signal);
+      controller.abort();
+      await result;
+      expect(manager.getRepos()).toEqual({});
+      expect(notify).not.toHaveBeenCalled();
     });
   });
 
