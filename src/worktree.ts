@@ -32,23 +32,13 @@ export function parseCheckedWorktreeList(
   const paths = new Set<string>();
   const recordSeparator = separator.repeat(2);
   let complete = stdout.endsWith(recordSeparator);
-  const entries = stdout.split(separator === "\n" ? /\n\n(?=worktree |$)/ : recordSeparator);
+  const entries = stdout.split(recordSeparator);
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (entry === "") continue;
 
     const lines = entry.split(separator);
-    if (separator === "\n" && lines[0].startsWith(WORKTREE_FIELD_PREFIX)) {
-      // Older Git writes the pathname verbatim before its HEAD or bare attribute.
-      const firstAttribute = lines.findIndex(
-        (line, index) =>
-          index > 0 &&
-          /^(?:HEAD |worktree |branch |bare$|detached$|(?:locked|prunable)(?: |$))/.test(line)
-      );
-      if (firstAttribute > 1)
-        lines.splice(0, firstAttribute, lines.slice(0, firstAttribute).join("\n"));
-    }
     let path = "";
     let head = "";
     let branch: string | null = null;
@@ -106,4 +96,36 @@ export function parseCheckedWorktreeList(
   detached.sort((a, b) => a.path.localeCompare(b.path));
 
   return { worktrees: { branches, detached }, complete: complete && paths.size > 0 };
+}
+
+/** Old Git prints paths verbatim. Its administrative backlinks delimit the linked records. */
+export function parseLegacyWorktreeList(stdout: string, linkedPaths: ReadonlySet<string>) {
+  if (!stdout.endsWith("\n\n")) return parseCheckedWorktreeList("");
+  let remaining = stdout.slice(0, -2);
+  const links = new Set(linkedPaths);
+  const records: string[] = [];
+  while (remaining) {
+    const attributes =
+      /\n(HEAD (?:[0-9a-f]{40}|[0-9a-f]{64})\n(?:branch [^\n]+|detached)|bare)(?:\n(?:locked|prunable)(?: [^\n]*)?)*$/.exec(
+        remaining
+      );
+    if (!attributes) return parseCheckedWorktreeList("");
+    const prefix = remaining.slice(0, attributes.index);
+    let pathname: string;
+    if (links.size) {
+      const matches = [...links].filter((name) => prefix.endsWith(`\n\nworktree ${name}`));
+      if (matches.length !== 1) return parseCheckedWorktreeList("");
+      pathname = matches[0];
+      links.delete(pathname);
+      remaining = prefix.slice(0, -`\n\nworktree ${pathname}`.length);
+    } else {
+      if (!prefix.startsWith(WORKTREE_FIELD_PREFIX) || prefix.includes("\n\nworktree "))
+        return parseCheckedWorktreeList("");
+      pathname = prefix.slice(WORKTREE_FIELD_PREFIX.length);
+      remaining = "";
+    }
+    records.push([`worktree ${pathname}`, ...attributes[0].slice(1).split("\n")].join("\0"));
+  }
+  if (links.size) return parseCheckedWorktreeList("");
+  return parseCheckedWorktreeList(`${records.reverse().join("\0\0")}\0\0`, "\0");
 }

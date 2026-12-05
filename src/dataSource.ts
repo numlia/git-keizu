@@ -1,6 +1,6 @@
 import * as cp from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import * as path from "node:path";
 
 import { Uri } from "vscode";
@@ -72,7 +72,7 @@ import {
   WorktreeFile
 } from "./types";
 import { evalPromises, getPathFromStr, getPathFromUri, isValidCommitHash } from "./utils";
-import { parseCheckedWorktreeList, parseWorktreeList } from "./worktree";
+import { parseCheckedWorktreeList, parseLegacyWorktreeList, parseWorktreeList } from "./worktree";
 
 const eolRegex = /\r\n|\r|\n/g;
 const headRegex = /^\(HEAD detached (at|from) .+\)$/;
@@ -1295,19 +1295,48 @@ export class DataSource {
 
   private async readWorktrees(repo: string, signal?: AbortSignal) {
     const args = ["worktree", "list", "--porcelain"];
-    let result = await this.spawnGitProcess([...args, "-z"], repo, signal);
-    let separator: "\0" | "\n" = "\0";
+    const result = await this.spawnGitProcess([...args, "-z"], repo, signal);
     // Git 2.32–2.35 only supports the line-delimited form.
     if (
       result.kind === "exit" &&
       result.code === 129 &&
       result.stderr.startsWith("error: unknown switch `z'")
     ) {
-      result = await this.spawnGitProcess(args, repo, signal);
-      separator = "\n";
+      const [legacy, gitPath] = await Promise.all([
+        this.spawnGitProcess(args, repo, signal),
+        this.spawnGitProcess(["rev-parse", "--git-path", "worktrees"], repo, signal)
+      ]);
+      if (
+        legacy.kind !== "exit" ||
+        legacy.code !== 0 ||
+        legacy.stderr ||
+        gitPath.kind !== "exit" ||
+        gitPath.code !== 0 ||
+        !gitPath.stdout.endsWith("\n")
+      )
+        return parseCheckedWorktreeList("");
+      const admin = path.resolve(repo, gitPath.stdout.slice(0, -1));
+      try {
+        const links = new Set<string>();
+        for (const entry of await readdir(admin, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const dir = path.join(admin, entry.name);
+          const backlink = strictUtf8.decode(await readFile(path.join(dir, "gitdir")));
+          const gitdir = backlink.slice(0, -1);
+          if (!backlink.endsWith("\n") || path.basename(gitdir) !== ".git")
+            return parseCheckedWorktreeList("");
+          const linked = path.dirname(path.resolve(dir, gitdir));
+          links.add(process.platform === "win32" ? linked.split(path.sep).join("/") : linked);
+        }
+        return parseLegacyWorktreeList(legacy.stdout, links);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT")
+          return parseLegacyWorktreeList(legacy.stdout, new Set());
+        return parseCheckedWorktreeList("");
+      }
     }
     if (result.kind !== "exit" || result.code !== 0) return parseCheckedWorktreeList("");
-    const listing = parseCheckedWorktreeList(result.stdout, separator);
+    const listing = parseCheckedWorktreeList(result.stdout, "\0");
     return { ...listing, complete: listing.complete && result.stderr === "" };
   }
 

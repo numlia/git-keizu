@@ -521,33 +521,36 @@ describe("checked graph candidates", () => {
     });
   });
   // Case: TC-440
-  it.skipIf(process.platform === "win32").each(["native", "legacy"])(
-    "probes from both checkouts when a linked path contains a newline (%s)",
-    async (format) => {
-      await put("target");
-      const match = commit(repo);
-      commit(repo);
-      const linked = join(root, "linked\n\ncheckout");
-      git(repo, "worktree", "add", "-qb", "linked", linked);
-      if (format === "legacy") {
-        intercept((args) =>
-          args[0] === "worktree" && args.includes("-z")
-            ? { kind: "exit", code: 129, stdout: "", stderr: "error: unknown switch `z'\n" }
-            : undefined
-        );
-      }
-      for (const cwd of [repo, linked]) {
-        const query = { ...base(), repo: cwd };
-        const load = await graph(query, 1);
-        expect(load.worktrees.branches.linked.path).toBe(linked);
-        expect(await probe([match], query, fresh(), 1, checked(load))).toMatchObject({
-          kind: "found",
-          hash: match,
-          position: 2
-        });
-      }
+  it.skipIf(process.platform === "win32").each([
+    ["native", "\n\ncheckout"],
+    ["legacy", "\n\ncheckout"],
+    ["legacy", "\nlocked"],
+    ["legacy", "\nHEAD notes"],
+    ["legacy", "\n\nworktree /other"]
+  ])("probes from both checkouts with %s output and path suffix %j", async (format, suffix) => {
+    await put("target");
+    const match = commit(repo);
+    commit(repo);
+    const linked = join(root, `linked${suffix}`);
+    git(repo, "worktree", "add", "-qb", "linked", linked);
+    if (format === "legacy") {
+      intercept((args) =>
+        args[0] === "worktree" && args.includes("-z")
+          ? { kind: "exit", code: 129, stdout: "", stderr: "error: unknown switch `z'\n" }
+          : undefined
+      );
     }
-  );
+    for (const cwd of [repo, linked]) {
+      const query = { ...base(), repo: cwd };
+      const load = await graph(query, 1);
+      expect(load.worktrees.branches.linked.path).toBe(linked);
+      expect(await probe([match], query, fresh(), 1, checked(load))).toMatchObject({
+        kind: "found",
+        hash: match,
+        position: 2
+      });
+    }
+  });
   // Case: TC-436
   it("rejects a staged graph when its working-tree status read fails", async () => {
     showUncommittedChanges.mockReturnValue(true);
