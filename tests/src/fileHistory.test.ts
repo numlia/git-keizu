@@ -283,8 +283,8 @@ describe("buildLineageQueryArgs / buildMergeQueryArgs / buildAncestryQueryArgs (
   it("builds ancestry args without ^ when there are no boundary parents (TC-015)", () => {
     // Case: TC-015
     // Given: an empty boundary parent list
-    // When/Then: only rev-list --parents <anchor> is produced
-    expect(buildAncestryQueryArgs("abc123", [])).toEqual(["rev-list", "--parents", "abc123"]);
+    // When/Then: the anchor is the only revision before the path separator.
+    expect(buildAncestryQueryArgs("abc123", [])).toEqual(["rev-list", "--parents", "abc123", "--"]);
   });
 
   it("adds one ^ per boundary parent (TC-016)", () => {
@@ -296,7 +296,8 @@ describe("buildLineageQueryArgs / buildMergeQueryArgs / buildAncestryQueryArgs (
       "--parents",
       "abc123",
       "^p1",
-      "^p2"
+      "^p2",
+      "--"
     ]);
   });
 
@@ -1459,7 +1460,7 @@ describe("measured fixture composition (S8)", () => {
 
     // Then: null boundary, ancestry args without `^`, and three entries
     expect(result.lineage.boundary).toBeNull();
-    expect(result.ancestryArgs).toEqual(["rev-list", "--parents", c.fix]);
+    expect(result.ancestryArgs).toEqual(["rev-list", "--parents", c.fix, "--"]);
     expect(summarize(result.entries)).toEqual([
       S(c.fix, "M", false, CUR),
       S(c.rename, "R", false, CUR),

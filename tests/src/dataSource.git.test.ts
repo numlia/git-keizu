@@ -449,7 +449,7 @@ describe("continuing ordinary Git history", () => {
         });
         interceptGit((args) => {
           if (!args.includes("--skip=2")) return;
-          const row = cp.execFileSync("git", [...args, "--max-count=1"], {
+          const row = cp.execFileSync("git", ["log", "--max-count=1", ...args.slice(1)], {
             cwd: fixture.repo,
             encoding: "utf8"
           });
@@ -514,7 +514,7 @@ describe("continuing ordinary Git history", () => {
         const pending = read();
         await vi.waitFor(() => expect(launches).toHaveLength(1));
         if (started) {
-          const row = cp.execFileSync("git", [...launches[0], "--max-count=1"], {
+          const row = cp.execFileSync("git", ["log", "--max-count=1", ...launches[0].slice(1)], {
             cwd: fixture.repo
           });
           log.child.stdout.write(row);

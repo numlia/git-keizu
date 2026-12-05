@@ -2332,6 +2332,7 @@ export class DataSource {
       if (!FULL_OBJECT_ID.test(hash)) throw new Error(INVALID_COMMIT_HASH_MESSAGE);
       if (!branches.includes(hash)) args.push(hash);
     }
+    args.push("--");
     return args;
   }
 
@@ -2354,7 +2355,8 @@ export class DataSource {
       UTF8_OUTPUT_OPTION,
       `--format=${this.gitLogFormat}`,
       ...authorFilterArgs(authors),
-      ...heads
+      ...heads,
+      "--"
     ];
 
     const result = await this.spawnGitProcess(args, repo, signal);
@@ -2371,7 +2373,7 @@ export class DataSource {
       return { commits: log.commits, complete: returned.size === heads.length };
     // Filtering can legitimately omit heads. Verify the projected IDs before accepting a short read.
     const ids = await this.runGitQuery(
-      ["log", NO_WALK_SORTED_OPTION, "--format=%H", ...authorFilterArgs(authors), ...heads],
+      ["log", NO_WALK_SORTED_OPTION, "--format=%H", ...authorFilterArgs(authors), ...heads, "--"],
       repo,
       signal
     );

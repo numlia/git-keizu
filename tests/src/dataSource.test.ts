@@ -3956,7 +3956,8 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
       NO_WALK_SORTED,
       "--encoding=UTF-8",
       `--format=${GIT_LOG_FORMAT}`,
-      HASH_D
+      HASH_D,
+      "--"
     ]);
   });
 
@@ -3984,7 +3985,8 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
       "--encoding=UTF-8",
       `--format=${GIT_LOG_FORMAT}`,
       HASH_C,
-      HASH_D
+      HASH_D,
+      "--"
     ]);
     expect(pinnedCalls[0]).not.toContain("--max-count=11");
     expect(pinnedCalls[0]).not.toContain("--date-order");
@@ -6180,9 +6182,9 @@ describe("getFileHistory spawn orchestration (S49)", () => {
     // When: the history is requested
     const result = await ds.getFileHistory(REPO, ANCHOR, CUR);
 
-    // Then: the fourth spawn (after the continuation) is rev-list --parents <anchor> with no ^
+    // Then: the fourth spawn requests only the anchor, with no excluded revisions.
     expect(spawnMock).toHaveBeenCalledTimes(4);
-    expect(spawnArgs(3)).toEqual(["rev-list", "--parents", ANCHOR]);
+    expect(spawnArgs(3)).toEqual(["rev-list", "--parents", ANCHOR, "--"]);
     expect(result).toHaveLength(3);
   });
 

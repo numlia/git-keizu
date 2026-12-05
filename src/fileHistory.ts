@@ -146,7 +146,8 @@ export function buildAncestryQueryArgs(
     "rev-list",
     "--parents",
     anchorHash,
-    ...boundaryParentHashes.map((parent) => `${EXCLUDE_REVISION_PREFIX}${parent}`)
+    ...boundaryParentHashes.map((parent) => `${EXCLUDE_REVISION_PREFIX}${parent}`),
+    PATHSPEC_SEPARATOR
   ];
 }
 

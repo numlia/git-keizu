@@ -816,6 +816,38 @@ describe("checked graph candidates", () => {
     expect(await probe([only])).toEqual({ kind: "end" });
   });
   // Case: TC-430
+  it.each(["branch", "detached start"])(
+    "keeps the filtered file match when a local path also names the %s",
+    async (source) => {
+      const query = { ...base(), branches: ["main"] };
+      await put("target.ts", "first");
+      let match = commit(repo);
+      let checkout = repo;
+      if (source === "detached start") {
+        checkout = join(root, "detached");
+        git(repo, "worktree", "add", "-q", "--detach", checkout, match);
+        await writeFile(join(checkout, "target.ts"), "detached change");
+        match = commit(checkout);
+      }
+      const tip = commit(checkout, "unrelated");
+      if (source === "detached start") {
+        query.extraStarts.push(tip);
+        await put(tip);
+      } else {
+        await mkdir(pathOf("main"));
+      }
+      const signal = fresh();
+      const entries = await ds.getFileHistory(checkout, tip, "target.ts", signal, "worktree");
+      expect(entries?.[0].hash).toBe(match);
+      const load = await graph(query, 1);
+      const hit = await probe([match], query, signal, 1, checked(load));
+      expect(hit).toMatchObject({ kind: "found", query, hash: match, position: 2 });
+      if (hit.kind !== "found") throw new Error("Expected the filtered match");
+      const staged = await ds.materializeFileHistory(hit.proofId, 2, signal);
+      expect(staged.kind === "ready" && staged.load.commits[1].hash).toBe(match);
+    }
+  );
+  // Case: TC-430
   it("unions detached ancestry with the candidate starts", async () => {
     const rows = commits(5),
       { tip, parent } = detached(rows[4]);
