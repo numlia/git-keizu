@@ -2,6 +2,7 @@
   "command.category": "Git Keizu",
   "command.view.title": "View Git Keizu (git log)",
   "command.clearAvatarCache.title": "Clear Avatar Cache",
+  "command.showFileHistory.title": "Show File History in Git Keizu",
   "config.title": "Git Keizu",
   "config.dateFormat.enum.dateAndTime": "Show the date and time, for example \"19 Mar 2019 21:34\"",
   "config.dateFormat.enum.dateOnly": "Show the date only, for example \"19 Mar 2019\"",

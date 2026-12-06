@@ -98,6 +98,7 @@ function entry(hash: string, overrides: Partial<GG.FileHistoryEntry> = {}): GG.F
 function response(overrides: Partial<GG.ResponseFileHistory> = {}): GG.ResponseFileHistory {
   return {
     command: "fileHistory",
+    viewId: "file-history-test",
     repo: REPO,
     requestId: 1,
     anchorHash: ANCHOR,
@@ -290,6 +291,7 @@ function expectMovedTo(h: Harness, before: ObservedState, hash: string, position
 }
 
 beforeEach(() => {
+  vi.stubGlobal("viewState", { viewId: "file-history-test" });
   vi.mocked(vscode.postMessage).mockClear();
   vi.mocked(showErrorDialog).mockClear();
 });
@@ -353,10 +355,11 @@ describe("FileHistoryController.request() (S2)", () => {
     // When: a request is made
     h.controller.request("abc", FILE_PATH);
 
-    // Then: exactly one fileHistory message with the four fields and requestId 1
+    // Then: exactly one fileHistory message with the originating document and requestId 1
     expect(vscode.postMessage).toHaveBeenCalledTimes(1);
     expect(vscode.postMessage).toHaveBeenCalledWith({
       command: "fileHistory",
+      viewId: "file-history-test",
       repo: REPO,
       requestId: 1,
       anchorHash: "abc",
@@ -1528,10 +1531,8 @@ describe("FileHistoryController.navigate() around requests and exit (S10)", () =
     // Given: fixture A with current at h1, and a request for another file that failed
     const h = activateFixtureA();
     h.controller.handleCommitRowClick("h1");
-    requestSwitch(h);
-    h.controller.handleResponse(
-      response({ requestId: SWITCH_REQUEST_ID, filePath: OTHER_FILE_PATH, entries: null })
-    );
+    const request = requestSwitch(h);
+    h.controller.handleResponse({ ...request, entries: null });
     const before = observe(h);
 
     // When: the key path moves down
@@ -2179,5 +2180,146 @@ describe("FileHistoryController bar buttons, exit focus and status (S12)", () =>
     expect(viaKeys.controller.getCurrentHash()).toBe(buttonCurrent);
     expect(viaButtons.text(POSITION_ID)).toBe("1 of 3");
     expect(viaKeys.text(POSITION_ID)).toBe("1 of 3");
+  });
+});
+
+// @see docs/testing/perspectives/web/fileHistory-test.md
+describe("worktree cursor and anchored replacement", () => {
+  const file = { repo: REPO, filePath: FILE_PATH, originHash: "unrelated-tip", branchRef: null };
+  const entries = [entry("h0"), entry("h2", { historicalPath: "src/before.txt" })];
+  function start() {
+    const h = setup(FIXTURE_A_COMMITS);
+    h.callbacks.getExpandedCommit.mockReturnValue(null);
+    expect(h.controller.activateWorktree(file, entries, "h0")).toBe(true);
+    return h;
+  }
+  function replacement(h: Harness, rows: GG.FileHistoryEntry[] | null) {
+    h.controller.request("x1", OTHER_FILE_PATH);
+    return h.controller.handleResponse(
+      response({ anchorHash: "x1", filePath: OTHER_FILE_PATH, entries: rows })
+    );
+  }
+  // Case: TC-651
+  it("activates a worktree match without a loaded origin", () => {
+    const h = setup(FIXTURE_A_COMMITS);
+    h.controller.request(file.originHash, FILE_PATH);
+    expect(h.controller.handleResponse(response({ anchorHash: file.originHash, entries }))).toBe(
+      false
+    );
+    expect(h.controller.isActive()).toBe(false);
+    expect(h.controller.activateWorktree(file, entries, "h0")).toBe(true);
+    expect(h.controller.getCurrentHash()).toBe("h0");
+    expect(h.rowsWith(CLASS_FILE_HISTORY_MATCH)).toEqual(["h0", "h2"]);
+    expect(h.text(PATH_ID)).toContain(FILE_PATH);
+  });
+  // Case: TC-652
+  it("preserves the current file when the proposed cursor is ineligible", () => {
+    const h = start();
+    const next = { ...file, filePath: OTHER_FILE_PATH };
+    expect(h.controller.activateWorktree(next, entries, "x1")).toBe(false);
+    const list = FIXTURE_A_COMMITS.map(commit);
+    list[4].stash = { selector: "stash@{0}", baseHash: "h0", untrackedFilesHash: null };
+    h.callbacks.getCommits.mockReturnValue(list);
+    expect(h.controller.activateWorktree(next, entries, "h2")).toBe(false);
+    expect(h.controller.getCurrentHash()).toBe("h0");
+    expect(h.text(PATH_ID)).toContain(FILE_PATH);
+  });
+  // Case: TC-653
+  it("recomputes eligible loaded history after pagination", () => {
+    const h = start(),
+      hashes = ["h0", "*", "stash", "x1", "h2"];
+    h.setCommits(hashes);
+    const list = hashes.map(commit);
+    list[2].stash = { selector: "stash@{0}", baseHash: "h0", untrackedFilesHash: null };
+    h.callbacks.getCommits.mockReturnValue(list);
+    expect(
+      h.controller.activateWorktree(
+        file,
+        [...entries, entry("*"), entry("stash"), entry("later")],
+        "h0"
+      )
+    ).toBe(true);
+    expect(h.rowsWith(CLASS_FILE_HISTORY_MATCH)).toEqual(["h0", "h2"]);
+    h.setCommits([...hashes, "later"]);
+    h.callbacks.getCommits.mockReturnValue([...list, commit("later")]);
+    h.controller.onCommitsRendered();
+    expect(h.rowsWith(CLASS_FILE_HISTORY_MATCH)).toEqual(["h0", "h2", "later"]);
+    expect(h.text(POSITION_ID)).toBe("1 of 3");
+    expect(h.controller.getHistoricalPathFor("stash")).toBeNull();
+    expect(h.controller.getHistoricalPathFor("h2")).toBe("src/before.txt");
+  });
+  // Case: TC-654
+  it("follows historical names and stops at loaded endpoints", () => {
+    const h = start();
+    expect(h.controller.navigate(UP, true)).toBeNull();
+    expect(h.controller.navigate(DOWN, true)).toBe("h2");
+    expect(h.controller.getHistoricalPathFor("h2")).toBe("src/before.txt");
+    expect(h.controller.navigate(DOWN, true)).toBeNull();
+    h.click(PREV_ID);
+    expect(h.controller.getCurrentHash()).toBe("h0");
+    expect(postedMessages()).toEqual([]);
+  });
+  // Case: TC-655
+  it("preserves anchored deletion and qualifying merge behavior", () => {
+    const h = setup(["later", "h0", "merge"]);
+    h.controller.request("h0", FILE_PATH);
+    expect(
+      h.controller.handleResponse(
+        response({ entries: [entry("h0", { type: "D" }), entry("merge", { isMerge: true })] })
+      )
+    ).toBe(true);
+    expect(h.rowsWith(CLASS_FILE_HISTORY_MATCH)).toEqual(["h0", "merge"]);
+    expect(h.controller.getCurrentHash()).toBe("h0");
+    h.controller.request("missing", OTHER_FILE_PATH);
+    expect(
+      h.controller.handleResponse(
+        response({
+          requestId: 2,
+          anchorHash: "missing",
+          filePath: OTHER_FILE_PATH,
+          entries: [entry("missing")]
+        })
+      )
+    ).toBe(false);
+    expect(h.controller.getCurrentHash()).toBe("h0");
+  });
+  // Case: TC-656
+  it("replaces active history only after an accepted anchored response", () => {
+    for (const reply of [null, [], [entry("unloaded")], [entry("x1")]]) {
+      const h = start(),
+        success = reply?.[0]?.hash === "x1";
+      expect(replacement(h, reply)).toBe(success);
+      expect(h.controller.getCurrentHash()).toBe(success ? "x1" : "h0");
+      expect(h.text(PATH_ID)).toContain(success ? OTHER_FILE_PATH : FILE_PATH);
+    }
+  });
+  // Case: TC-657
+  it("cancels pending replacements and preserves ordinary per-file return", () => {
+    const h = start();
+    h.controller.request("x1", OTHER_FILE_PATH);
+    h.controller.exit(true);
+    expect(
+      h.controller.handleResponse(
+        response({ anchorHash: "x1", filePath: OTHER_FILE_PATH, entries: [entry("x1")] })
+      )
+    ).toBe(false);
+    expect(h.controller.isActive()).toBe(false);
+    const ordinary = setup();
+    ordinary.callbacks.getExpandedCommit.mockReturnValue(null);
+    activate(ordinary);
+    ordinary.callbacks.getScrollTop.mockReturnValue(701);
+    ordinary.controller.request("x1", OTHER_FILE_PATH);
+    expect(
+      ordinary.controller.handleResponse(
+        response({
+          requestId: 2,
+          anchorHash: "x1",
+          filePath: OTHER_FILE_PATH,
+          entries: [entry("x1")]
+        })
+      )
+    ).toBe(true);
+    ordinary.controller.exit(true);
+    expect(ordinary.callbacks.setScrollTop).toHaveBeenLastCalledWith(701);
   });
 });

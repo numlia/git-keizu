@@ -690,6 +690,13 @@ describe("commit load count normalization", () => {
   });
 
   // Case: TC-084
+  it("rounds down existing fractional initial and incremental settings", () => {
+    mockGet.mockReturnValue(1.75);
+    expect(getConfig().initialLoadCommits()).toBe(1);
+    expect(getConfig().loadMoreCommits()).toBe(1);
+  });
+
+  // Case: TC-084
   it("loadMoreCommits returns 100 by default", () => {
     // Given: no setting configured
     mockGet.mockImplementation((_key: string, defaultValue: unknown) => defaultValue);

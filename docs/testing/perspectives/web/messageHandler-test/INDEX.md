@@ -2,12 +2,12 @@
 
 > Source: `web/messageHandler.ts`
 > Storage Mode: sharded
-> Generated: 2026-11-23T00:00:00Z
+> Generated: 2026-12-05T12:43:37Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 5
-> Total Sections: 20
-> Total Cases: 75
+> Total Sections: 21
+> Total Cases: 82
 
 ## Shards
 
@@ -17,7 +17,7 @@
 | 02-worktree-and-details-01.md    | worktree-and-details    | 9        | 26    | 2026-10-27   |
 | 03-git-operation-responses-01.md | git-operation-responses | 3        | 13    | 2026-09-29   |
 | 04-branch-cleanup-01.md          | branch-cleanup          | 1        | 3     | 2026-08-25   |
-| 05-file-history-01.md            | file-history            | 1        | 3     | 2026-09-08   |
+| 05-file-history-01.md            | file-history            | 2        | 10    | 2026-12-05   |
 
 ## Origin Coverage
 
@@ -41,4 +41,5 @@
 | Feature 061-02 (full history search)                                   | 01-basic-responses-01.md                                        |
 | Feature 061-02 (large history browsing)                                | 01-basic-responses-01.md                                        |
 | Feature 062-01 (PR #114 follow-up)                                     | 02-worktree-and-details-01.md                                   |
+| Feature 063-01 (worktree file history)                                 | 05-file-history-01.md                                           |
 | フェーズ2 修正 M13 (commit-details-file-tree-guard)                    | 02-worktree-and-details-01.md                                   |

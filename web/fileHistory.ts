@@ -82,11 +82,13 @@ interface PendingRequest {
 
 interface FileHistoryState {
   repo: string;
-  anchorHash: string;
+  origin:
+    | { kind: "historical"; anchorHash: string }
+    | { kind: "worktree"; file: GG.WorktreeFile; hashes: ReadonlySet<string> };
   filePath: string;
   entryByHash: ReadonlyMap<string, GG.FileHistoryEntry>;
   snapshot: FileHistoryRestoreSnapshot;
-  visibleHashes: readonly string[];
+  visibleHashes: ReadonlySet<string>;
   currentHash: string;
 }
 
@@ -138,7 +140,7 @@ function buildEntryMap(entries: readonly GG.FileHistoryEntry[]): Map<string, GG.
 
 function findAdjacentMatch(
   loadedHashes: readonly string[],
-  matchHashes: readonly string[],
+  matchHashes: ReadonlySet<string>,
   originHash: string,
   delta: -1 | 1
 ): string | null {
@@ -146,7 +148,7 @@ function findAdjacentMatch(
   if (originIndex === -1) return null;
   for (let index = originIndex + delta; index >= 0 && index < loadedHashes.length; index += delta) {
     const hash = loadedHashes[index];
-    if (hash !== undefined && matchHashes.includes(hash)) return hash;
+    if (hash !== undefined && matchHashes.has(hash)) return hash;
   }
   return null;
 }
@@ -162,12 +164,14 @@ export class FileHistoryController {
   private readonly nextBtn: HTMLButtonElement;
   private readonly exitBtn: HTMLButtonElement;
   private nextRequestId: number = FIRST_REQUEST_ID;
-  private latestRequestId: number | null = null;
   private pending: PendingRequest | null = null;
   private state: FileHistoryState | null = null;
   private origin: FocusOrigin | null = null;
 
-  constructor(callbacks: FileHistoryCallbacks) {
+  constructor(
+    callbacks: FileHistoryCallbacks,
+    private readonly onAction?: (action: "exit" | "navigate") => void
+  ) {
     this.callbacks = callbacks;
     this.barElem = document.createElement("div");
     this.barElem.id = FILE_HISTORY_BAR_ID;
@@ -182,7 +186,10 @@ export class FileHistoryController {
     this.exitBtn = createButton(EXIT_BUTTON_ID, null, t("fileHistory.exit"));
     this.prevBtn.addEventListener("click", () => this.prev());
     this.nextBtn.addEventListener("click", () => this.next());
-    this.exitBtn.addEventListener("click", () => this.exit(true));
+    this.exitBtn.addEventListener("click", () => {
+      if (this.onAction) this.onAction("exit");
+      else this.exit(true);
+    });
     this.barElem.append(this.pathElem, this.positionElem, this.prevBtn, this.nextBtn, this.exitBtn);
     this.renderBar();
     insertAfter(this.barElem, document.getElementById(CONTROLS_ELEMENT_ID)!);
@@ -194,40 +201,92 @@ export class FileHistoryController {
     if (this.nextRequestId >= Number.MAX_SAFE_INTEGER) return;
     const requestId = this.nextRequestId;
     this.nextRequestId = requestId + 1;
-    this.latestRequestId = requestId;
     const repo = this.callbacks.getCurrentRepo();
     this.pending = { requestId, repo, anchorHash, filePath };
     this.rememberOrigin();
     this.callbacks.closeFindWidget();
     this.renderBar();
-    sendMessage({ command: "fileHistory", repo, requestId, anchorHash, filePath });
+    sendMessage({
+      command: "fileHistory",
+      viewId: viewState.viewId,
+      repo,
+      requestId,
+      anchorHash,
+      filePath
+    });
   }
 
-  public handleResponse(msg: GG.ResponseFileHistory): void {
+  public handleResponse(msg: GG.ResponseFileHistory): boolean {
     if (
       this.pending === null ||
-      msg.requestId !== this.latestRequestId ||
+      msg.viewId !== viewState.viewId ||
+      msg.requestId !== this.pending.requestId ||
+      msg.repo !== this.pending.repo ||
+      msg.anchorHash !== this.pending.anchorHash ||
+      msg.filePath !== this.pending.filePath ||
       msg.repo !== this.callbacks.getCurrentRepo()
     ) {
-      return;
+      return false;
     }
     this.pending = null;
     if (msg.entries === null) {
       this.renderBar();
       showErrorDialog(t("error.fileHistory"), null, null);
-      return;
+      return false;
     }
     const entryByHash = buildEntryMap(msg.entries);
     if (msg.entries.length === 0 || !entryByHash.has(msg.anchorHash)) {
       this.renderBar();
       showErrorDialog(t("error.fileHistory"), t("fileHistory.noResults"), null);
-      return;
+      return false;
     }
     if (this.callbacks.getCommitId(msg.anchorHash) === null) {
       this.renderBar();
-      return;
+      return false;
     }
-    this.accept(msg, entryByHash);
+    this.activate(
+      msg.repo,
+      msg.filePath,
+      { kind: "historical", anchorHash: msg.anchorHash },
+      entryByHash,
+      msg.anchorHash,
+      this.captureSnapshot()
+    );
+    return true;
+  }
+
+  public activateWorktree(
+    file: GG.WorktreeFile,
+    entries: readonly GG.FileHistoryEntry[],
+    selectedHash: string
+  ): boolean {
+    if (file.repo !== this.callbacks.getCurrentRepo()) return false;
+    const hashes = new Set(entries.map((entry) => entry.hash));
+    const index = this.callbacks.getCommitId(selectedHash);
+    const row = index === null ? undefined : this.callbacks.getCommits()[index];
+    if (!row || row.hash !== selectedHash || !GG.isWorktreeHistoryMatch(row, hashes)) return false;
+
+    // Scrolling a virtual row into the DOM can move the viewport before we close details.
+    const snapshot = this.captureSnapshot();
+    const isMounted = () => getCommitRows().some((elem) => elem.dataset.hash === selectedHash);
+    if (!isMounted()) {
+      this.callbacks.scrollToCommit(selectedHash, true);
+      if (!isMounted()) {
+        this.callbacks.setScrollTop(snapshot.scrollTop);
+        return false;
+      }
+    }
+    this.rememberOrigin();
+    this.pending = null;
+    this.activate(
+      file.repo,
+      file.filePath,
+      { kind: "worktree", file, hashes },
+      buildEntryMap(entries),
+      selectedHash,
+      snapshot
+    );
+    return true;
   }
 
   public onCommitsRendered(): void {
@@ -236,7 +295,11 @@ export class FileHistoryController {
       this.renderBar();
     }
     if (this.state === null) return;
-    if (!this.isAnchorLoaded(this.state)) {
+    if (
+      this.state.repo !== this.callbacks.getCurrentRepo() ||
+      (this.state.origin.kind === "historical" &&
+        this.callbacks.getCommitId(this.state.origin.anchorHash) === null)
+    ) {
       this.exit(false);
       return;
     }
@@ -253,7 +316,7 @@ export class FileHistoryController {
   }
 
   public handleCommitRowClick(hash: string): void {
-    if (this.state === null || !this.state.visibleHashes.includes(hash)) return;
+    if (this.state === null || !this.state.visibleHashes.has(hash)) return;
     this.state = { ...this.state, currentHash: hash };
     this.applyClasses();
   }
@@ -263,10 +326,7 @@ export class FileHistoryController {
     const state = this.state;
     // Read directly instead of recomputing: recomputing exits the mode when current is unloaded.
     const loadedHashes = this.callbacks.getCommits().map((commit) => commit.hash);
-    if (
-      !state.visibleHashes.includes(state.currentHash) ||
-      !loadedHashes.includes(state.currentHash)
-    ) {
+    if (!state.visibleHashes.has(state.currentHash) || !loadedHashes.includes(state.currentHash)) {
       return null;
     }
     const originHash = this.resolveOrigin(state, loadedHashes, useExpandedCommit);
@@ -289,6 +349,7 @@ export class FileHistoryController {
       this.callbacks.scrollToCommit(hash, true);
       if (!getCommitRows().some((row) => row.dataset.hash === hash)) return null;
     }
+    this.onAction?.("navigate");
     this.state = { ...state, currentHash: hash };
     this.applyClasses();
     if (mounted) this.callbacks.scrollToCommit(hash, true);
@@ -318,12 +379,19 @@ export class FileHistoryController {
     return this.pending !== null;
   }
 
+  public cancelPending(): void {
+    if (this.pending === null) return;
+    this.pending = null;
+    this.renderBar();
+  }
+
   public getCurrentHash(): string | null {
     return this.state === null ? null : this.state.currentHash;
   }
 
   public getHistoricalPathFor(hash: string): string | null {
     if (this.state === null) return null;
+    if (this.state.origin.kind === "worktree" && !this.state.visibleHashes.has(hash)) return null;
     const entry = this.state.entryByHash.get(hash);
     return entry === undefined ? null : entry.historicalPath;
   }
@@ -355,24 +423,27 @@ export class FileHistoryController {
     );
   }
 
-  private accept(
-    msg: GG.ResponseFileHistory,
-    entryByHash: ReadonlyMap<string, GG.FileHistoryEntry>
+  private activate(
+    repo: string,
+    filePath: string,
+    origin: FileHistoryState["origin"],
+    entryByHash: ReadonlyMap<string, GG.FileHistoryEntry>,
+    selectedHash: string,
+    snapshot: FileHistoryRestoreSnapshot
   ): void {
-    const snapshot = this.captureSnapshot();
     this.callbacks.hideCommitDetails();
     this.state = {
-      repo: msg.repo,
-      anchorHash: msg.anchorHash,
-      filePath: msg.filePath,
+      repo,
+      origin,
+      filePath,
       entryByHash,
       snapshot,
-      visibleHashes: [],
-      currentHash: msg.anchorHash
+      visibleHashes: new Set(),
+      currentHash: selectedHash
     };
     if (!this.recomputeVisible()) return;
     this.applyClasses();
-    this.callbacks.scrollToCommit(msg.anchorHash, true);
+    this.callbacks.scrollToCommit(selectedHash, true);
   }
 
   private captureSnapshot(): FileHistoryRestoreSnapshot {
@@ -391,12 +462,18 @@ export class FileHistoryController {
 
   private recomputeVisible(): boolean {
     if (this.state === null) return false;
-    const entryByHash = this.state.entryByHash;
-    const visibleHashes = this.callbacks
-      .getCommits()
-      .map((commit) => commit.hash)
-      .filter((hash) => entryByHash.has(hash));
-    if (!visibleHashes.includes(this.state.currentHash)) {
+    const { origin, entryByHash } = this.state;
+    const visibleHashes = new Set(
+      this.callbacks
+        .getCommits()
+        .filter((commit) =>
+          origin.kind === "worktree"
+            ? GG.isWorktreeHistoryMatch(commit, origin.hashes)
+            : entryByHash.has(commit.hash)
+        )
+        .map((commit) => commit.hash)
+    );
+    if (!visibleHashes.has(this.state.currentHash)) {
       this.exit(false);
       return false;
     }
@@ -414,7 +491,7 @@ export class FileHistoryController {
     if (!loadedHashes.includes(expanded.hash)) return null;
     // Details of a match can stay open after the buttons move current, so only a dim row overrides.
     const isDimRowDetails =
-      expanded.compareWithHash === null && !state.visibleHashes.includes(expanded.hash);
+      expanded.compareWithHash === null && !state.visibleHashes.has(expanded.hash);
     return isDimRowDetails ? expanded.hash : state.currentHash;
   }
 
@@ -431,19 +508,18 @@ export class FileHistoryController {
   private applyClasses(): void {
     if (this.state === null) return;
     const { visibleHashes, currentHash } = this.state;
-    const matchHashes: ReadonlySet<string> = new Set(visibleHashes);
     this.paintMountedRows();
-    this.callbacks.setGraphHighlight({ matchHashes, currentHash });
+    this.callbacks.setGraphHighlight({ matchHashes: visibleHashes, currentHash });
     this.renderBar();
   }
 
   public paintMountedRows(): void {
     if (this.state === null) return;
-    const { entryByHash, currentHash } = this.state;
+    const { visibleHashes, currentHash } = this.state;
     for (const row of getCommitRows()) {
       row.classList.remove(...HIGHLIGHT_CLASSES);
       const hash = row.dataset.hash;
-      if (hash !== undefined && entryByHash.has(hash)) {
+      if (hash !== undefined && visibleHashes.has(hash)) {
         row.classList.add(CLASS_FILE_HISTORY_MATCH);
         if (hash === currentHash) row.classList.add(CLASS_FILE_HISTORY_CURRENT);
       } else {
@@ -459,12 +535,12 @@ export class FileHistoryController {
       this.barElem.classList.add(CLASS_ACTIVE, CLASS_LOADING);
       this.renderControls(this.pending.filePath, true);
     } else if (this.state !== null) {
-      const index = this.state.visibleHashes.indexOf(this.state.currentHash);
+      const index = Array.from(this.state.visibleHashes).indexOf(this.state.currentHash);
       this.pathElem.textContent = this.state.filePath;
       this.positionElem.textContent = t(
         "fileHistory.position",
         index + 1,
-        this.state.visibleHashes.length
+        this.state.visibleHashes.size
       );
       this.barElem.classList.remove(CLASS_LOADING);
       this.barElem.classList.add(CLASS_ACTIVE);

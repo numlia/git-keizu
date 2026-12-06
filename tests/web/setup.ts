@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { RequestMessage } from "../../src/types";
+import type { GitKeizuViewState, RequestMessage } from "../../src/types";
 
 const requestIds = new Map<string, string>();
 
@@ -215,3 +215,56 @@ vi.stubGlobal("webviewMessages", {
   "toolbar.switchToListView": "Switch to List View",
   "toolbar.switchToTreeView": "Switch to Tree View"
 });
+
+export function mountTestGraphDocument(
+  viewId: string,
+  repo: string,
+  otherRepo: string,
+  options: Partial<GitKeizuViewState> = {}
+): void {
+  document.body.innerHTML = [
+    '<div id="controls">',
+    '<span id="repoControl"><div id="repoSelect" class="dropdown"></div></span>',
+    '<div id="branchSelect" class="dropdown"></div>',
+    '<div id="authorSelect" class="dropdown"></div>',
+    '<input type="checkbox" id="showRemoteBranchesCheckbox" value="1" checked>',
+    '<button id="branchCleanupBtn" type="button"></button><button id="searchBtn" type="button"></button>',
+    '<button id="fetchBtn" type="button"></button><button id="currentBtn" type="button"></button>',
+    '<button id="refreshBtn" type="button"></button>',
+    "</div>",
+    '<div id="branchCleanupPanel" hidden></div>',
+    '<div id="statusNotice" role="status" aria-live="polite"></div>',
+    '<div id="scrollContainer"><div id="scrollShadow"></div>',
+    '<div id="content"><div id="commitGraph"></div><div id="commitTable"></div></div>',
+    '<div id="footer"></div></div>',
+    '<ul id="contextMenu"></ul><div id="dialogBacking"></div><div id="dialog"></div>'
+  ].join("");
+  (globalThis as Record<string, unknown>).viewState = {
+    viewId,
+    repos: {
+      [repo]: { columnWidths: null, recentActions: [] },
+      [otherRepo]: { columnWidths: null, recentActions: [] }
+    },
+    lastActiveRepo: repo,
+    dateFormat: "Date & Time",
+    fetchAvatars: false,
+    graphColours: ["#0085d9", "#d9534f"],
+    graphStyle: "rounded",
+    initialLoadCommits: 300,
+    keybindings: { find: "f", refresh: "r", scrollToHead: "h", scrollToStash: "s" },
+    loadMoreCommits: 100,
+    loadMoreCommitsAutomatically: false,
+    showCurrentBranchByDefault: false,
+    showRecentActions: true,
+    commitOrdering: "date",
+    mute: { mergeCommits: false, commitsNotAncestorsOfHead: false },
+    dialogDefaults: {
+      merge: { noFastForward: true, squashCommits: false, noCommit: false },
+      cherryPick: { recordOrigin: false, noCommit: false },
+      stashUncommittedChanges: { includeUntracked: false },
+      createWorktree: { openTerminal: true },
+      removeWorktree: { deleteBranch: true }
+    },
+    ...options
+  };
+}

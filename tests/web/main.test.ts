@@ -1067,6 +1067,7 @@ function setupTestDOM(): void {
 
 function setupViewState(): void {
   (globalThis as Record<string, unknown>).viewState = {
+    viewId: "graph-document",
     repos: { [TEST_REPO]: { columnWidths: null } },
     lastActiveRepo: TEST_REPO,
     dateFormat: "Date & Time",
@@ -2616,6 +2617,12 @@ describe("GitKeizuView frontend integration", () => {
       const result = normalize(400, 300);
       // Then: the original value is returned
       expect(result).toBe(400);
+    });
+
+    // Case: TC-219
+    it("converts legacy fractional counts and overflowing page sizes to safe integers", () => {
+      expect(normalize(15.75, 300)).toBe(15);
+      expect(normalize(Number.MAX_SAFE_INTEGER + 4, 300)).toBe(2_147_483_646);
     });
 
     it("uses the floor when defaultValue is itself less than 1 (TC-220)", () => {
@@ -8729,7 +8736,7 @@ describe("installing an ordinary history page", () => {
       }
       dispatchMessage(branches);
       dispatchMessage(page);
-      expect(savedCommits()).toEqual(MOCK_COMMITS);
+      expect(savedCommits()).toEqual(action === "refresh" ? MOCK_COMMITS : []);
       const current = requests().at(-1)!;
       expect(current.pageToken).toBeUndefined();
       const commits = MOCK_COMMITS.slice(1);
@@ -9795,6 +9802,8 @@ describe("Branch cleanup panel wiring (S49)", () => {
     expect(branchRequests).toHaveLength(1);
     expect(branchRequests[0]).toEqual({
       command: "loadBranches",
+      viewId: "graph-document",
+      selectionGeneration: 1,
       requestId: expect.any(String),
       repo: TEST_REPO,
       showRemoteBranches: true,
@@ -10371,6 +10380,7 @@ describe("File history integration (S50 / S63 / S66)", () => {
       // Given: a fileHistory response message
       const response = {
         command: "fileHistory",
+        viewId: "graph-document",
         repo: TEST_REPO,
         requestId: 1,
         anchorHash: COMMIT_HASH_1,

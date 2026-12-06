@@ -1,7 +1,9 @@
 import * as cp from "node:child_process";
-import { createHash } from "node:crypto";
-import { lstat, readFile, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import * as path from "node:path";
+
+import { Uri } from "vscode";
 
 import {
   BRANCH_SNAPSHOT_FORMAT,
@@ -31,14 +33,18 @@ import {
   spliceLineageContinuation
 } from "./fileHistory";
 import { DEFAULT_GIT_PATH, resolveGitExecutable } from "./gitExecutable";
-import { GitHistorySearch, type SearchRefs } from "./gitHistorySearch";
-import { isSafeRemoteName, isValidRefName } from "./refValidation";
+import { GitHistorySearch, gitReadError, type SearchRefs } from "./gitHistorySearch";
+import { isSafeGitRefArgument, isSafeRemoteName, isValidRefName } from "./refValidation";
 import {
   BranchCleanupAheadBehind,
   BranchCleanupResult,
   CheckoutBranchResult,
   CommitOrdering,
+  FileGraphQuery,
+  FileGraphResult,
   FileHistoryEntry,
+  FileResolution,
+  FileRowEvidence,
   GitCommandStatus,
   GitCommit,
   GitCommitDetails,
@@ -50,6 +56,12 @@ import {
   GitStash,
   GitUnsavedChanges,
   HistorySearchValidation,
+  isWorktreeHistoryMatch,
+  MAX_COMMIT_LOAD_COUNT,
+  MIN_COMMIT_LOAD_COUNT,
+  normalizeCommitLoadCount,
+  ProbeInput,
+  ProbeResult,
   PushPreparation,
   PushTarget,
   RemoteBranchTarget,
@@ -59,10 +71,11 @@ import {
   SearchHistoryInfo,
   UNCOMMITTED_CHANGES_HASH,
   VALID_UNCOMMITTED_RESET_MODES,
-  WorktreeCollection
+  WorktreeCollection,
+  WorktreeFile
 } from "./types";
-import { evalPromises, getPathFromStr, isValidCommitHash } from "./utils";
-import { parseWorktreeList } from "./worktree";
+import { evalPromises, getPathFromStr, getPathFromUri, isValidCommitHash } from "./utils";
+import { parseCheckedWorktreeList, parseLegacyWorktreeList, parseWorktreeList } from "./worktree";
 
 const eolRegex = /\r\n|\r|\n/g;
 const headRegex = /^\(HEAD detached (at|from) .+\)$/;
@@ -72,6 +85,7 @@ const LOG_FORMAT_FIELD_COUNT = 6;
 const STASH_FORMAT_FIELD_COUNT = 7;
 const STASH_SHOW_INCLUDE_UNTRACKED_OPTION = "-u";
 const DIFF_FILTER_AMDR_OPTION = "--diff-filter=AMDR";
+const COMMITTED_FILE_DIFF_FILTER = "--diff-filter=AMDRT";
 const DIFF_FILTER_R_OPTION = "--diff-filter=R";
 const DIFF_FIND_RENAMES_OPTION = "--find-renames";
 const NULL_BYTE_OPTION = "-z";
@@ -88,6 +102,13 @@ const HISTORY_ANCESTRY_FILES = ["shallow", "info/grafts"];
 const HISTORY_CONFIG_PATTERN = "^(core\\.usereplacerefs|mailmap\\.(file|blob)|log\\.mailmap)$";
 const GIT_CONFIG_NO_MATCH = 1;
 const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const SHA1_HEX_LENGTH = 40;
+const GIT_QUIET_NEGATIVE = 1;
+const GIT_INITIAL_HEAD = "(initial)";
+const GIT_DETACHED_HEAD = "(detached)";
+const STATUS_HEAD_HEADER = "# branch.head ";
+const STATUS_OID_HEADER = "# branch.oid ";
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export const COMMIT_ORDER_FLAGS: Readonly<Record<CommitOrdering, string>> = {
   date: "--date-order",
@@ -163,6 +184,48 @@ const PUSH_REFSPEC_SEPARATOR = ":";
  */
 type GitQueryResult = { kind: "ok"; stdout: string } | { kind: "error"; status: string };
 
+type GitProcessResult =
+  | { kind: "error"; error: Error }
+  | { kind: "exit"; code: number | null; stdout: string; stderr: string };
+
+function successfulGitRead(
+  result: GitProcessResult
+): result is Extract<GitProcessResult, { kind: "exit" }> & { code: 0 } {
+  return result.kind === "exit" && result.code === 0 && gitReadError(result.stderr) === undefined;
+}
+
+function successfulGitLine(result: GitProcessResult): string | null {
+  return successfulGitRead(result) && result.stdout.endsWith("\n")
+    ? result.stdout.slice(0, -1)
+    : null;
+}
+
+function isQuietNegative(result: GitProcessResult): boolean {
+  return (
+    result.kind === "exit" &&
+    result.code === GIT_QUIET_NEGATIVE &&
+    result.stdout === "" &&
+    result.stderr === ""
+  );
+}
+
+function statusHeader(lines: readonly string[], prefix: string): string | null {
+  const matches = lines.filter((line) => line.startsWith(prefix));
+  return matches.length === 1 ? matches[0].slice(prefix.length) : null;
+}
+
+function classifyTreeEntry(stdout: string, file: WorktreeFile): FileResolution {
+  if (stdout === "") return { kind: "absent", filePath: file.filePath };
+  const tab = stdout.indexOf(TAB_SEPARATOR);
+  if (tab < 0 || stdout.slice(tab + 1) !== `${file.filePath}\0`) return { kind: "error" };
+  const header =
+    /^(100644 blob|100755 blob|120000 blob|040000 tree|160000 commit) [a-f0-9]{40}$/.exec(
+      stdout.slice(0, tab)
+    );
+  if (header === null) return { kind: "error" };
+  return header[1].endsWith(" blob") ? { kind: "ok", file } : { kind: "ineligible" };
+}
+
 type RemoteNamesResult = { kind: "ok"; remotes: string[] } | { kind: "error"; status: string };
 
 interface HistoryPage {
@@ -173,6 +236,17 @@ interface HistoryPage {
   loaded: number;
   next: GitCommit;
   linear: boolean;
+  fileRowEvidence: FileRowEvidence;
+}
+
+interface CandidateEvidence {
+  query: FileGraphQuery;
+  snapshot: string;
+}
+
+interface FileHistoryAttempt {
+  exhausted: CandidateEvidence[];
+  proof?: CandidateEvidence & { id: string };
 }
 
 function historyQuery(
@@ -180,7 +254,8 @@ function historyQuery(
   branches: string[],
   remotes: boolean,
   authors: string[],
-  order: CommitOrdering
+  order: CommitOrdering,
+  extraStarts: string[] = []
 ) {
   return JSON.stringify([
     repo,
@@ -188,6 +263,7 @@ function historyQuery(
     remotes,
     authors,
     order,
+    extraStarts,
     getConfig().showUncommittedChanges()
   ]);
 }
@@ -277,6 +353,7 @@ function orderPinnedParentsFirst(pinnedCommits: GitCommit[]): GitCommit[] {
 }
 
 export class DataSource {
+  private readonly fileHistoryAttempts = new WeakMap<AbortSignal, FileHistoryAttempt>();
   private historySearch?: GitHistorySearch;
   private historyPage?: HistoryPage;
   private historySequence = 0;
@@ -303,7 +380,7 @@ export class DataSource {
     this.gitCommitDetailsFormat = `${commitDetailsFields.join(gitLogSeparator)}%n%B`;
   }
 
-  public getBranches(repo: string, showRemoteBranches: boolean) {
+  public getBranches(repo: string, showRemoteBranches: boolean, signal?: AbortSignal) {
     return this.spawnGit<{ branches: string[]; head: string | null; error: boolean }>(
       ["branch", ...(showRemoteBranches ? ["-a"] : [])],
       repo,
@@ -328,7 +405,8 @@ export class DataSource {
         }
         return branchData;
       },
-      { branches: [], head: null, error: true }
+      { branches: [], head: null, error: true },
+      signal
     );
   }
 
@@ -338,23 +416,115 @@ export class DataSource {
     maxCommits: number,
     showRemoteBranches: boolean,
     authors: string[],
-    commitOrdering: CommitOrdering
+    commitOrdering: CommitOrdering,
+    extraStarts: string[] = []
   ) {
     const token = ++this.historySequence;
     this.historyPage = undefined;
-    const [worktrees, refData] = await Promise.all([
-      this.getWorktrees(repo),
-      this.getRefs(repo, showRemoteBranches)
-    ]);
+    const query = { repo, branches, authors, showRemoteBranches, commitOrdering, extraStarts };
+    return (
+      await this.readGraphWindow(
+        query,
+        normalizeCommitLoadCount(maxCommits, MIN_COMMIT_LOAD_COUNT),
+        token
+      )
+    ).load;
+  }
 
-    const [log, stashes, authorList, pinnedCommits] = await Promise.all([
-      this.getGitLog(repo, branches, maxCommits + 1, showRemoteBranches, authors, commitOrdering),
-      this.getStashes(repo),
-      this.getAuthors(repo),
-      this.getPinnedDetachedCommits(repo, collectDetachedHeads(worktrees), authors)
+  private async readGraphRefsAndStashes(query: FileGraphQuery, signal?: AbortSignal) {
+    const [refData, stashData] = await Promise.all([
+      this.getRefs(query.repo, query.showRemoteBranches, signal),
+      this.getStashes(query.repo, true, signal)
+    ]);
+    return {
+      refData,
+      stashes: stashData.stashes,
+      stashComplete: stashData.complete,
+      stashHashes: stashData.complete
+        ? new Set(stashData.stashes.map((stash) => stash.hash))
+        : await this.readStashMembership(query.repo, stashData.tip, signal)
+    };
+  }
+
+  private async readGraphInputs(query: FileGraphQuery, signal?: AbortSignal) {
+    const { repo, showRemoteBranches, authors } = query;
+    const [listing, refsAndStashes] = await Promise.all([
+      this.readWorktrees(repo, signal),
+      this.readGraphRefsAndStashes(query, signal)
+    ]);
+    const { refData, stashComplete, stashHashes } = refsAndStashes;
+    const heads = collectDetachedHeads(listing.worktrees);
+    const pins = await this.getPinnedDetachedCommits(repo, heads, authors, signal);
+    const snapshot =
+      refData.searchSnapshot !== null &&
+      listing.complete &&
+      stashComplete &&
+      stashHashes &&
+      pins.complete
+        ? createHash("sha256")
+            .update(
+              JSON.stringify([
+                [
+                  repo,
+                  query.branches,
+                  authors,
+                  showRemoteBranches,
+                  query.commitOrdering,
+                  query.extraStarts
+                ],
+                this.gitLogFormat,
+                refData.searchSnapshot,
+                refData.remoteTips.filter(
+                  ([name]) =>
+                    showRemoteBranches ||
+                    query.branches.some(
+                      (branch) =>
+                        branch === name ||
+                        branch === `remotes/${name}` ||
+                        branch === `refs/remotes/${name}`
+                    )
+                ),
+                listing.worktrees.detached.map(({ path, head, isMain }) => [path, head, isMain]),
+                pins.commits.map(({ hash, parentHashes }) => [hash, parentHashes]),
+                [...stashHashes].sort()
+              ])
+            )
+            .digest("hex")
+        : null;
+    return {
+      worktrees: listing.worktrees,
+      ...refsAndStashes,
+      supplementalRowsComplete: listing.complete && pins.complete && stashComplete,
+      pinnedCommits: pins.commits,
+      snapshot
+    };
+  }
+
+  private async readGraphWindow(
+    query: FileGraphQuery,
+    maxCommits: number,
+    token?: number,
+    signal?: AbortSignal
+  ) {
+    const { repo, branches, authors, showRemoteBranches, commitOrdering, extraStarts } = query;
+    const inputs = await this.readGraphInputs(query, signal);
+    const { refData, worktrees, stashes, pinnedCommits } = inputs;
+    const [log, authorList] = await Promise.all([
+      this.getGitLog(
+        repo,
+        branches,
+        maxCommits + 1,
+        showRemoteBranches,
+        authors,
+        commitOrdering,
+        extraStarts,
+        signal
+      ),
+      this.getAuthors(repo, signal, null)
     ]);
 
     const commits = log.commits;
+    const completeLog = log.complete && commits.length <= maxCommits + 1;
     const moreCommitsAvailable = commits.length === maxCommits + 1;
     const next = moreCommitsAvailable ? commits.pop() : undefined;
 
@@ -369,16 +539,29 @@ export class DataSource {
       commits.splice(findPinnedInsertIndex(commits, pinnedCommit), 0, pinnedCommit);
     }
 
-    if (refData.head !== null) {
+    const showDirty = getConfig().showUncommittedChanges();
+    let head = refData.head;
+    let statusAvailable = true;
+    if (showDirty && head === null && commits.length > 0) {
+      // A failed ref listing may omit HEAD even though its dirty row is still in the window.
+      const revision = await this.spawnGitProcess(
+        ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        repo,
+        signal
+      );
+      const verified = successfulGitLine(revision);
+      if (verified && FULL_OBJECT_ID.test(verified)) head = verified;
+      else statusAvailable = isQuietNegative(revision);
+    }
+    if (head !== null) {
       for (let i = 0; i < commits.length; i++) {
-        if (refData.head === commits[i].hash) {
-          const unsavedChanges = getConfig().showUncommittedChanges()
-            ? await this.getGitUnsavedChanges(repo)
-            : null;
+        if (head === commits[i].hash) {
+          const unsavedChanges = showDirty ? await this.getGitUnsavedChanges(repo, signal) : null;
+          statusAvailable = unsavedChanges !== undefined;
           if (unsavedChanges) {
             commits.unshift({
               hash: UNCOMMITTED_CHANGES_HASH,
-              parentHashes: [refData.head],
+              parentHashes: [head],
               author: UNCOMMITTED_CHANGES_HASH,
               email: "",
               date: Math.round(new Date().getTime() / 1000),
@@ -446,7 +629,30 @@ export class DataSource {
       }
     }
 
-    const after = await this.getRefs(repo, showRemoteBranches);
+    const checked = inputs.snapshot === null ? null : await this.readGraphInputs(query, signal);
+    const closing = checked ?? (await this.readGraphRefsAndStashes(query, signal));
+    const supplementalRowsComplete =
+      inputs.supplementalRowsComplete &&
+      (checked?.supplementalRowsComplete ?? closing.stashComplete);
+    const after = closing.refData;
+    const fileRowEvidence: FileRowEvidence =
+      !completeLog || inputs.snapshot === null || !checked?.snapshot
+        ? { kind: "unavailable" }
+        : inputs.snapshot !== checked.snapshot
+          ? { kind: "changed" }
+          : { kind: "verified", snapshot: checked.snapshot };
+    if (fileRowEvidence.kind !== "verified") {
+      for (const node of commitNodes) {
+        if (
+          node.stash === null &&
+          (inputs.stashHashes === null ||
+            closing.stashHashes === null ||
+            inputs.stashHashes.has(node.hash) ||
+            closing.stashHashes.has(node.hash))
+        )
+          node.fileHistoryIneligible = true;
+      }
+    }
     let history: SearchHistoryInfo;
     if (
       refData.searchSnapshot !== null &&
@@ -454,7 +660,7 @@ export class DataSource {
       refData.searchSnapshot !== after.searchSnapshot
     ) {
       history = { kind: "historyChanged" };
-    } else if (!log.complete || refData.searchSnapshot === null || after.searchSnapshot === null) {
+    } else if (!completeLog || refData.searchSnapshot === null || after.searchSnapshot === null) {
       history = { kind: "unavailable" };
     } else {
       history = {
@@ -465,8 +671,12 @@ export class DataSource {
       };
     }
     if (
+      token !== undefined &&
+      extraStarts.length === 0 &&
       next &&
       refData.snapshot !== null &&
+      supplementalRowsComplete &&
+      closing.stashes.length === 0 &&
       stashes.length === 0 &&
       worktrees.detached.length === 0 &&
       Object.keys(worktrees.branches).length > 0 &&
@@ -478,6 +688,7 @@ export class DataSource {
       if (token === this.historySequence && after.snapshot === refData.snapshot) {
         this.historyPage = {
           token,
+          fileRowEvidence,
           query: historyQuery(repo, branches, showRemoteBranches, authors, commitOrdering),
           refs: after.snapshot,
           worktrees: JSON.stringify(worktrees),
@@ -495,13 +706,21 @@ export class DataSource {
       }
     }
     return {
-      commits: commitNodes,
-      history,
-      pageToken: this.historyPage?.token === token ? token : undefined,
-      head: refData.head,
-      moreCommitsAvailable: moreCommitsAvailable,
-      authors: authorList,
-      worktrees
+      stashes,
+      authorsAvailable: authorList !== null,
+      load: {
+        ...(!statusAvailable ? { workingTreeStatusUnavailable: true as const } : {}),
+        ...(fileRowEvidence.kind === "unavailable" ? { supplementalRowsComplete } : {}),
+        ...(!completeLog ? { logIncomplete: true as const } : {}),
+        commits: commitNodes,
+        history,
+        fileRowEvidence,
+        pageToken: this.historyPage?.token === token ? token : undefined,
+        head,
+        moreCommitsAvailable: moreCommitsAvailable,
+        authors: authorList ?? [],
+        worktrees
+      }
     };
   }
 
@@ -530,7 +749,14 @@ export class DataSource {
       };
       const [details, nameStatusFields, numStatFields] = await Promise.all([
         this.spawnGit<GitCommitDetails | null>(
-          ["show", "--quiet", commitHash, `--format=${this.gitCommitDetailsFormat}`],
+          [
+            "show",
+            "--no-show-signature",
+            "--quiet",
+            commitHash,
+            `--format=${this.gitCommitDetailsFormat}`,
+            "--"
+          ],
           repo,
           (stdout) => {
             let lines = stdout.split(eolRegex);
@@ -732,24 +958,39 @@ export class DataSource {
     );
   }
 
-  public isGitRepository(path: string) {
-    return this.spawnGit<boolean>(["rev-parse", "--git-dir"], path, () => true, false);
+  public isGitRepository(repo: string, signal?: AbortSignal): Promise<boolean>;
+  public isGitRepository(
+    repo: string,
+    signal: undefined,
+    verifyAbsence: true
+  ): Promise<boolean | null>;
+  public async isGitRepository(repo: string, signal?: AbortSignal, verifyAbsence = false) {
+    const result = await this.spawnGitProcess(["rev-parse", "--git-dir"], repo, signal);
+    if (result.kind === "exit" && result.code === 0) return true;
+    if (!verifyAbsence) return false;
+    const gitReportsAbsent =
+      result.kind === "exit" &&
+      result.code === 128 &&
+      result.stderr.startsWith("fatal: not a git repository (or any");
+    try {
+      if (gitReportsAbsent) {
+        // Git can report absence when the repository metadata exists but is unreadable.
+        await lstat(path.join(repo, ".git"));
+        return null;
+      }
+      return (await stat(repo)).isDirectory() ? null : false;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? false : null;
+    }
   }
 
   public async getRepositoryStateWatchPaths(repo: string): Promise<string[]> {
+    const readPath = (stdout: string) =>
+      stdout.endsWith("\n") ? stdout.slice(0, -1) || null : null;
     const [gitDir, gitCommonDir] = await Promise.all([
-      this.spawnGit<string | null>(
-        ["rev-parse", "--git-dir"],
-        repo,
-        (stdout) => stdout.trim() || null,
-        null
-      ),
-      this.spawnGit<string | null>(
-        ["rev-parse", "--git-common-dir"],
-        repo,
-        (stdout) => stdout.trim() || null,
-        null
-      )
+      this.spawnGit<string | null>(["rev-parse", "--git-dir"], repo, readPath, null),
+      this.spawnGit<string | null>(["rev-parse", "--git-common-dir"], repo, readPath, null)
     ]);
 
     const watchPaths = new Set<string>();
@@ -1137,13 +1378,89 @@ export class DataSource {
     return this.runGitCommandSpawn(["fetch", "--all", "--prune"], repo);
   }
 
-  public getWorktrees(repo: string) {
-    return this.spawnGit<WorktreeCollection>(
-      ["worktree", "list", "--porcelain"],
+  public async getWorktrees(repo: string): Promise<WorktreeCollection> {
+    return (await this.readWorktrees(repo)).worktrees;
+  }
+
+  private async readWorktrees(repo: string, signal?: AbortSignal) {
+    const args = ["worktree", "list", "--porcelain"];
+    const result = await this.spawnGitProcess([...args, "-z"], repo, signal);
+    // Git 2.32–2.35 only supports the line-delimited form.
+    if (
+      result.kind === "exit" &&
+      result.code === 129 &&
+      result.stderr.startsWith("error: unknown switch `z'")
+    ) {
+      const [legacy, registry] = await Promise.all([
+        this.spawnGitProcess(args, repo, signal),
+        this.readWorktreeRegistry(repo, signal)
+      ]);
+      if (legacy.kind !== "exit" || legacy.code !== 0 || !registry)
+        return parseCheckedWorktreeList("");
+      const listing = parseLegacyWorktreeList(legacy.stdout, registry.mainPath, registry.links);
+      return {
+        ...listing,
+        complete: listing.complete && registry.complete && legacy.stderr === ""
+      };
+    }
+    if (result.kind !== "exit" || result.code !== 0) return parseCheckedWorktreeList("");
+    const listing = parseCheckedWorktreeList(result.stdout, "\0");
+    if (!listing.complete || result.stderr) return { ...listing, complete: false };
+    // Git can silently skip a linked checkout whose administrative backlink is unreadable.
+    const registry = await this.readWorktreeRegistry(repo, signal);
+    const linked = result.stdout
+      .split("\0\0")
+      .slice(1, -1)
+      .map((record) => record.slice("worktree ".length, record.indexOf("\0")));
+    return {
+      ...listing,
+      complete:
+        !!registry?.complete &&
+        linked.length === registry.links.size &&
+        linked.every((name) => registry.links.has(name))
+    };
+  }
+
+  private async readWorktreeRegistry(repo: string, signal?: AbortSignal) {
+    const location = await this.runGitQuery(
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
       repo,
-      (stdout) => parseWorktreeList(stdout),
-      { branches: {}, detached: [] }
+      signal
     );
+    if (location.kind !== "ok" || !location.stdout.endsWith("\n")) return null;
+    const commonDir = location.stdout.slice(0, -1);
+    if (!path.isAbsolute(commonDir)) return null;
+    const admin = path.join(commonDir, "worktrees");
+    const links = new Set<string>();
+    let complete = true;
+    try {
+      for (const entry of await readdir(admin, { withFileTypes: true })) {
+        if (signal?.aborted) return null;
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(admin, entry.name);
+        let backlink: string;
+        try {
+          backlink = strictUtf8.decode(await readFile(path.join(dir, "gitdir"), { signal }));
+        } catch {
+          complete = false;
+          continue;
+        }
+        const gitdir = backlink.slice(0, -1);
+        if (!backlink.endsWith("\n") || path.basename(gitdir) !== ".git") {
+          complete = false;
+          continue;
+        }
+        const linked = path.dirname(path.resolve(dir, gitdir));
+        const name = process.platform === "win32" ? linked.split(path.sep).join("/") : linked;
+        if (links.has(name)) complete = false;
+        links.add(name);
+      }
+    } catch (error) {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError.code !== "ENOENT" || fsError.path !== admin) complete = false;
+    }
+    // Legacy Git strips the final /.git from its common directory for the first record.
+    return { mainPath: commonDir.replace(/\/\.git$/, ""), links, complete };
   }
 
   public addWorktree(repo: string, path: string, branchName: string, commitHash?: string) {
@@ -1204,6 +1521,188 @@ export class DataSource {
     };
   }
 
+  private async hasCloserGitDirectory(parent: string, root?: string): Promise<boolean> {
+    for (let dir = parent; dir !== root; dir = path.dirname(dir)) {
+      try {
+        await lstat(path.join(dir, ".git"));
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (dir === path.dirname(dir)) break;
+    }
+    return false;
+  }
+
+  /**
+   * Resolve directory aliases without dereferencing the selected leaf, which
+   * may itself be a tracked (and possibly dangling) symlink.
+   */
+  public async resolveWorktreeFile(fsPath: string, signal: AbortSignal): Promise<FileResolution> {
+    if (
+      !path.isAbsolute(fsPath) ||
+      Buffer.from(fsPath).toString() !== fsPath ||
+      fsPath.includes("\0")
+    ) {
+      return { kind: "ineligible" };
+    }
+    if (signal.aborted) return { kind: "error" };
+    try {
+      const entry = await lstat(fsPath);
+      if (!entry.isFile() && !entry.isSymbolicLink()) return { kind: "ineligible" };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return { kind: code === "ENOENT" || code === "ENOTDIR" ? "ineligible" : "error" };
+    }
+    try {
+      const parent = strictUtf8.decode(
+        await realpath(path.dirname(fsPath), { encoding: "buffer" })
+      );
+      const rootResult = await this.spawnGitProcess(
+        ["rev-parse", "--show-toplevel"],
+        parent,
+        signal
+      );
+      const topLevel = successfulGitLine(rootResult);
+      if (topLevel === null) {
+        if (
+          rootResult.kind === "exit" &&
+          rootResult.stderr.startsWith("fatal: this operation must be run in a work tree")
+        )
+          return { kind: "ineligible" };
+        return rootResult.kind === "exit" &&
+          rootResult.stderr.startsWith("fatal: not a git repository (or any ") &&
+          !(await this.hasCloserGitDirectory(parent))
+          ? { kind: "ineligible" }
+          : { kind: "error" };
+      }
+      if (!path.isAbsolute(topLevel)) return { kind: "error" };
+      const root = strictUtf8.decode(await realpath(topLevel, { encoding: "buffer" }));
+      const repo = getPathFromUri(Uri.file(root));
+      const relative = path.relative(root, path.join(parent, path.basename(fsPath)));
+      const filePath = relative.split(path.sep).join("/");
+      if (
+        !path.isAbsolute(repo) ||
+        path.relative(root, repo) !== "" ||
+        path.isAbsolute(relative) ||
+        filePath.split("/").includes(".git") ||
+        normalizeFileHistoryPath(filePath) !== filePath
+      ) {
+        return { kind: "ineligible" };
+      }
+      if (await this.hasCloserGitDirectory(parent, root)) return { kind: "error" };
+      const captured = await this.captureWorktreeHead(repo, filePath, signal);
+      if (captured.kind !== "ok") return captured;
+      const tree = await this.spawnGitProcess(
+        [
+          "--literal-pathspecs",
+          "ls-tree",
+          "-z",
+          "--full-tree",
+          captured.file.originHash,
+          "--",
+          filePath
+        ],
+        repo,
+        signal
+      );
+      return tree.kind === "exit" && tree.code === 0 && !signal.aborted
+        ? classifyTreeEntry(tree.stdout, captured.file)
+        : { kind: "error" };
+    } catch {
+      return { kind: "error" };
+    }
+  }
+
+  private async readWorktreeAttachment(
+    repo: string,
+    signal: AbortSignal
+  ): Promise<string | null | undefined> {
+    const result = await this.spawnGitProcess(["symbolic-ref", "--quiet", "HEAD"], repo, signal);
+    if (isQuietNegative(result)) return null;
+    const ref = successfulGitLine(result);
+    return ref !== null && ref.startsWith(REFS_HEADS_PREFIX) && isSafeGitRefArgument(ref)
+      ? ref
+      : undefined;
+  }
+
+  private async captureWorktreeHead(
+    repo: string,
+    filePath: string,
+    signal: AbortSignal
+  ): Promise<FileResolution> {
+    const branchRef = await this.readWorktreeAttachment(repo, signal);
+    if (branchRef === undefined) return { kind: "error" };
+    const revision = await this.spawnGitProcess(
+      ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+      repo,
+      signal
+    );
+    const originHash = successfulGitLine(revision);
+    if (!isQuietNegative(revision) && (originHash === null || !FULL_OBJECT_ID.test(originHash)))
+      return { kind: "error" };
+
+    // Ask only for checkout headers. A status refresh must not update the user's index.
+    const status = successfulGitLine(
+      await this.spawnGitProcess(
+        [
+          "--no-optional-locks",
+          "status",
+          "--porcelain=v2",
+          "--branch",
+          "--untracked-files=no",
+          "--no-ahead-behind",
+          "--",
+          ":(exclude,top)**"
+        ],
+        repo,
+        signal
+      )
+    );
+    if (status === null) return { kind: "error" };
+    const lines = status.split("\n");
+    const head = statusHeader(lines, STATUS_HEAD_HEADER);
+    const oid = statusHeader(lines, STATUS_OID_HEADER);
+    if (
+      head === null ||
+      oid === null ||
+      (oid !== GIT_INITIAL_HEAD && !FULL_OBJECT_ID.test(oid)) ||
+      (head !== GIT_DETACHED_HEAD && !isSafeGitRefArgument(`${REFS_HEADS_PREFIX}${head}`))
+    )
+      return { kind: "error" };
+    // A real branch may be named "(detached)", the same spelling used by status.
+    const closingRef = await this.readWorktreeAttachment(repo, signal);
+    if (closingRef === undefined || signal.aborted) return { kind: "error" };
+    if (
+      closingRef !== branchRef ||
+      head !== (branchRef?.slice(REFS_HEADS_PREFIX.length) ?? GIT_DETACHED_HEAD)
+    ) {
+      return { kind: "changed" };
+    }
+    if (originHash === null) {
+      if (branchRef === null || oid !== GIT_INITIAL_HEAD) return { kind: "error" };
+      const refs = await this.spawnGitProcess(
+        ["for-each-ref", "--format=%(refname)", "--", branchRef],
+        repo,
+        signal
+      );
+      if (refs.kind !== "exit" || refs.code !== 0 || refs.stderr !== "" || signal.aborted)
+        return { kind: "error" };
+      // An unborn ref has no record. Git also lists its descendants, and warns on broken refs.
+      const listing = successfulGitLine(refs);
+      const absent =
+        refs.stdout === "" ||
+        (listing !== null &&
+          listing
+            .split("\n")
+            .every((ref) => ref.startsWith(`${branchRef}/`) && isSafeGitRefArgument(ref)));
+      return { kind: absent ? "unborn" : "error" };
+    }
+    if (oid !== originHash) return { kind: "changed" };
+    if (originHash.length !== SHA1_HEX_LENGTH) return { kind: "unsupported" };
+    return { kind: "ok", file: { repo, filePath, originHash, branchRef } };
+  }
+
   /**
    * Resolve the history of one file from an anchor commit with the lineage
    * query (plus one continuation query per rename), then the merge and
@@ -1215,18 +1714,27 @@ export class DataSource {
   public async getFileHistory(
     repo: string,
     anchorHash: string,
-    filePath: string
+    filePath: string,
+    signal?: AbortSignal,
+    origin: "historical" | "worktree" = "historical"
   ): Promise<FileHistoryEntry[] | null> {
     const requestedPath = normalizeFileHistoryPath(filePath);
     if (!isValidCommitHash(anchorHash) || requestedPath === null) return null;
 
-    const lineage = await this.queryFileHistoryLineage(repo, anchorHash, requestedPath);
+    const lineage = await this.queryFileHistoryLineage(
+      repo,
+      anchorHash,
+      requestedPath,
+      origin === "worktree",
+      signal
+    );
     if (lineage === null) return null;
 
     const boundaryHash = lineage.boundary === null ? null : lineage.boundary.hash;
     const mergeGroups = await this.queryFileHistoryRecords(
       buildMergeQueryArgs(anchorHash, boundaryHash, lineage.historicalPaths),
-      repo
+      repo,
+      signal
     );
     if (mergeGroups === null) return null;
     const lineageHashes = new Set(lineage.entries.map((e) => e.hash));
@@ -1237,9 +1745,9 @@ export class DataSource {
       merge.birthCandidateHashes.length > 0 &&
       lineage.entries.length + merge.entries.length >= FILE_HISTORY_ANCESTRY_MIN_ENTRIES;
     const ancestry = needsAncestry
-      ? await this.queryFileHistoryAncestry(repo, anchorHash, lineage)
+      ? await this.queryFileHistoryAncestry(repo, anchorHash, lineage, signal)
       : null;
-    if (needsAncestry && ancestry === null) return null;
+    if (signal?.aborted || (needsAncestry && ancestry === null)) return null;
 
     return resolveFileHistoryEntries({ requestedPath, lineage, merge, ancestry });
   }
@@ -1256,19 +1764,25 @@ export class DataSource {
   private async queryFileHistoryLineage(
     repo: string,
     anchorHash: string,
-    requestedPath: string
+    requestedPath: string,
+    copyBirths: boolean,
+    signal?: AbortSignal
   ): Promise<LineageResult | null> {
-    let groups = await this.queryFileHistoryRecords(
-      buildLineageQueryArgs(anchorHash, requestedPath),
-      repo
-    );
+    const readLineage = (revision: string, path: string) =>
+      this.queryFileHistoryRecords(
+        buildLineageQueryArgs(revision, path, copyBirths),
+        repo,
+        signal,
+        copyBirths
+      );
+    let groups = await readLineage(anchorHash, requestedPath);
     let followedRenames = 0;
     while (groups !== null) {
       const lineage = applyLineageRules(groups, anchorHash, requestedPath);
       if (lineage === null) return null;
       const rename = findLineageRename(lineage, followedRenames);
       if (rename === null) return lineage;
-      groups = await this.continueFileHistoryLineage(repo, anchorHash, groups, rename);
+      groups = await this.continueFileHistoryLineage(anchorHash, groups, rename, readLineage);
       followedRenames++;
     }
     return null;
@@ -1282,16 +1796,13 @@ export class DataSource {
    * whose ancestors only hold the renamed file at the old path.
    */
   private async continueFileHistoryLineage(
-    repo: string,
     anchorHash: string,
     groups: readonly FileHistoryRecordGroup[],
-    rename: FileHistoryEntry
+    rename: FileHistoryEntry,
+    readLineage: (revision: string, path: string) => Promise<FileHistoryRecordGroup[] | null>
   ): Promise<FileHistoryRecordGroup[] | null> {
     for (const startHash of [anchorHash, rename.hash]) {
-      const continuation = await this.queryFileHistoryRecords(
-        buildLineageQueryArgs(startHash, rename.oldFilePath),
-        repo
-      );
+      const continuation = await readLineage(startHash, rename.oldFilePath);
       if (continuation === null) return null;
       const spliced = spliceLineageContinuation(groups, rename, continuation);
       if (spliced !== null) return spliced;
@@ -1301,21 +1812,25 @@ export class DataSource {
 
   private async queryFileHistoryRecords(
     args: string[],
-    repo: string
+    repo: string,
+    signal?: AbortSignal,
+    copyBirths = false
   ): Promise<FileHistoryRecordGroup[] | null> {
-    const result = await this.runGitQuery(args, repo);
-    return result.kind === "error" ? null : parseFileHistoryRecords(result.stdout);
+    const result = await this.runGitQuery(args, repo, signal);
+    return result.kind === "error" ? null : parseFileHistoryRecords(result.stdout, copyBirths);
   }
 
   private async queryFileHistoryAncestry(
     repo: string,
     anchorHash: string,
-    lineage: LineageResult
+    lineage: LineageResult,
+    signal?: AbortSignal
   ): Promise<Map<string, string[]> | null> {
     const boundaryParents = lineage.boundary === null ? [] : lineage.boundary.parentHashes;
     const result = await this.runGitQuery(
       buildAncestryQueryArgs(anchorHash, boundaryParents),
-      repo
+      repo,
+      signal
     );
     return result.kind === "error" ? null : parseAncestryGraph(result.stdout);
   }
@@ -1354,11 +1869,11 @@ export class DataSource {
     return comparisons;
   }
 
-  private async getRefs(repo: string, showRemoteBranches: boolean) {
+  private async getRefs(repo: string, showRemoteBranches: boolean, signal?: AbortSignal) {
     const [data, ancestryFiles, historyConfig] = await Promise.all([
-      this.readRefs(repo, showRemoteBranches),
-      this.getHistoryAncestryFiles(repo),
-      this.getHistoryConfigSnapshot(repo)
+      this.readRefs(repo, showRemoteBranches, signal),
+      this.getHistoryAncestryFiles(repo, signal),
+      this.getHistoryConfigSnapshot(repo, signal)
     ]);
     // Git can change parents and canonical author names without moving any ref.
     const snapshot =
@@ -1401,9 +1916,214 @@ export class DataSource {
     }
   }
 
+  private async verifyFileCandidates(
+    candidates: readonly CandidateEvidence[],
+    signal: AbortSignal
+  ): Promise<"changed" | "error" | "cancelled" | null> {
+    for (const candidate of candidates) {
+      const { snapshot } = await this.readGraphInputs(candidate.query, signal);
+      if (signal.aborted) return "cancelled";
+      if (snapshot === null) return "error";
+      if (snapshot !== candidate.snapshot) return "changed";
+    }
+    return null;
+  }
+
+  public async probeFileHistory(
+    input: ProbeInput,
+    hashes: ReadonlySet<string>,
+    signal: AbortSignal
+  ): Promise<ProbeResult> {
+    if (signal.aborted) return { kind: "cancelled" };
+    const { query, depth, appliedRows, prefix } = input;
+    if (appliedRows?.kind === "changed") return { kind: "changed" };
+    if (
+      !Number.isSafeInteger(depth) ||
+      depth < 1 ||
+      depth > MAX_COMMIT_LOAD_COUNT ||
+      (appliedRows === null) !== (prefix === null) ||
+      appliedRows?.kind === "unavailable" ||
+      (prefix && prefix.hashes.length > depth)
+    )
+      return { kind: "error" };
+    if (
+      !query.branches.every(isSafeGitRefArgument) ||
+      !query.extraStarts.every((hash) => FULL_OBJECT_ID.test(hash))
+    ) {
+      return { kind: "error" };
+    }
+    const attempt: FileHistoryAttempt = {
+      exhausted: [...(this.fileHistoryAttempts.get(signal)?.exhausted ?? [])]
+    };
+    this.fileHistoryAttempts.set(signal, attempt);
+    try {
+      const window = await this.readGraphWindow(
+        query,
+        prefix?.hashes.length ?? depth,
+        undefined,
+        signal
+      );
+      if (signal.aborted) return { kind: "cancelled" };
+      const { history, fileRowEvidence, commits, moreCommitsAvailable } = window.load;
+      if (history.kind === "unavailable" || fileRowEvidence.kind === "unavailable")
+        return { kind: "error" };
+      if (history.kind !== "verified" || fileRowEvidence.kind !== "verified")
+        return { kind: "changed" };
+      if (
+        prefix !== null &&
+        (prefix.snapshot !== history.snapshot ||
+          prefix.hashes.length !== history.hashes.length ||
+          prefix.hashes.some((hash, index) => hash !== history.hashes[index]) ||
+          appliedRows?.kind !== "verified" ||
+          appliedRows.snapshot !== fileRowEvidence.snapshot)
+      )
+        return { kind: "changed" };
+      const candidate = { query, snapshot: fileRowEvidence.snapshot };
+      let winner = commits.find((row) => isWorktreeHistoryMatch(row, hashes))?.hash;
+      let position: number | null = null;
+      if (!winner && moreCommitsAvailable) {
+        const result = await this.scanFileCandidate(
+          candidate,
+          history.hashes.length,
+          hashes,
+          window.stashes,
+          signal
+        );
+        if (result.kind !== "found" && result.kind !== "end") return result;
+        if (result.kind === "found") {
+          winner = result.hash;
+          position = result.position;
+        }
+      }
+      const invalid = await this.verifyFileCandidates([...attempt.exhausted, candidate], signal);
+      if (this.fileHistoryAttempts.get(signal) !== attempt || signal.aborted)
+        return { kind: "cancelled" };
+      if (invalid) return { kind: invalid };
+      if (winner === undefined) {
+        attempt.exhausted.push(candidate);
+        return { kind: "end" };
+      }
+      const proofId = randomUUID();
+      attempt.proof = { ...candidate, id: proofId };
+      return { kind: "found", proofId, hash: winner, query, position };
+    } catch {
+      return { kind: signal.aborted ? "cancelled" : "error" };
+    }
+  }
+
+  private async scanFileCandidate(
+    candidate: CandidateEvidence,
+    skip: number,
+    hashes: ReadonlySet<string>,
+    stashes: GitStash[],
+    signal: AbortSignal
+  ): Promise<
+    | { kind: "found"; hash: string; position: number }
+    | { kind: "end" | "changed" | "error" | "cancelled" }
+  > {
+    const { query } = candidate;
+    const args = this.gitLogArgs(
+      query.branches,
+      { skip },
+      query.showRemoteBranches,
+      query.authors,
+      query.commitOrdering,
+      query.extraStarts
+    );
+    const stashIds = new Set(stashes.map((stash) => stash.hash));
+    const matches = (hash: string) => hashes.has(hash) && !stashIds.has(hash);
+    const reader = new GitHistorySearch(
+      skip,
+      undefined,
+      async () => {
+        const { snapshot, refData } = await this.readGraphInputs(query, signal);
+        if (snapshot === null) return { kind: "error", message: GIT_QUERY_FAILED_MESSAGE };
+        return snapshot === candidate.snapshot
+          ? { kind: "ok", refs: refData.refs }
+          : { kind: "historyChanged" };
+      },
+      () => this.spawnGitChild(args, query.repo),
+      (line) => {
+        const record = parseGitLogRecord(line);
+        return record?.valid ? record.commit : undefined;
+      },
+      matches
+    );
+    const abort = () => {
+      void reader.close();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      for (;;) {
+        if (signal.aborted) return { kind: "cancelled" };
+        const batch = await reader.next();
+        if (signal.aborted) return { kind: "cancelled" };
+        if (batch.kind !== "ok")
+          return { kind: batch.kind === "historyChanged" ? "changed" : "error" };
+        const match = batch.commits[0];
+        if (match) return { kind: "found", hash: match.hash, position: batch.firstPosition };
+        if (!batch.hasMore) return { kind: "end" };
+      }
+    } finally {
+      signal.removeEventListener("abort", abort);
+      await reader.close();
+    }
+  }
+
+  public async materializeFileHistory(
+    proofId: string,
+    depth: number,
+    signal: AbortSignal
+  ): Promise<FileGraphResult> {
+    if (signal.aborted) return { kind: "cancelled" };
+    const attempt = this.fileHistoryAttempts.get(signal);
+    const proof = attempt?.proof;
+    if (!attempt || !proof || proof.id !== proofId) return { kind: "cancelled" };
+    if (!Number.isSafeInteger(depth) || depth < 1 || depth > MAX_COMMIT_LOAD_COUNT)
+      return { kind: "error" };
+    try {
+      const invalid = await this.verifyFileCandidates([...attempt.exhausted, proof], signal);
+      if (invalid) return { kind: invalid };
+      const { load, authorsAvailable } = await this.readGraphWindow(
+        proof.query,
+        depth,
+        undefined,
+        signal
+      );
+      if (signal.aborted || this.fileHistoryAttempts.get(signal) !== attempt)
+        return { kind: "cancelled" };
+      if (
+        !authorsAvailable ||
+        load.workingTreeStatusUnavailable ||
+        load.history.kind === "unavailable" ||
+        load.fileRowEvidence.kind === "unavailable"
+      )
+        return { kind: "error" };
+      if (
+        load.fileRowEvidence.kind !== "verified" ||
+        load.fileRowEvidence.snapshot !== proof.snapshot
+      )
+        return { kind: "changed" };
+      const changed = await this.verifyFileCandidates(attempt.exhausted, signal);
+      if (changed) return { kind: changed };
+      if (signal.aborted || this.fileHistoryAttempts.get(signal) !== attempt)
+        return { kind: "cancelled" };
+      return { kind: "ready", load: { command: "loadCommits", hard: true, ...load } };
+    } catch {
+      return { kind: signal.aborted ? "cancelled" : "error" };
+    }
+  }
+
   public createHistorySearch(request: RequestStartHistorySearch): GitHistorySearch {
     const { repo, branches, authors, showRemoteBranches, commitOrdering, skip, snapshot } = request;
-    const args = this.gitLogArgs(branches, { skip }, showRemoteBranches, authors, commitOrdering);
+    const args = this.gitLogArgs(
+      branches,
+      { skip },
+      showRemoteBranches,
+      authors,
+      commitOrdering,
+      request.extraStarts
+    );
     this.historySearch = new GitHistorySearch(
       skip,
       this.historySearch?.close(),
@@ -1417,10 +2137,14 @@ export class DataSource {
     return this.historySearch;
   }
 
-  private async getHistoryConfigSnapshot(repo: string): Promise<string | null> {
+  private async getHistoryConfigSnapshot(
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<string | null> {
     const config = await this.spawnGitProcess(
       ["config", "--null", "--get-regexp", HISTORY_CONFIG_PATTERN],
-      repo
+      repo,
+      signal
     );
     if (config.kind !== "exit" || (config.code !== 0 && config.code !== GIT_CONFIG_NO_MATCH)) {
       return null;
@@ -1438,30 +2162,35 @@ export class DataSource {
           ["config", "--null", "--type=path", "--get", "mailmap.file"],
           repo,
           (out) => splitNullSeparatedFields(out)[0],
-          null
+          null,
+          signal
         )
       : "";
     if (file === null) return null;
     const blob = settings.get("mailmap.blob");
     const sources = await Promise.all([
-      this.getMailmapFileHash(repo, ".mailmap", lstat),
-      file ? this.getMailmapFileHash(repo, file, stat) : "",
+      this.getMailmapFileHash(repo, ".mailmap", lstat, signal),
+      file ? this.getMailmapFileHash(repo, file, stat, signal) : "",
       blob
         ? this.spawnGit(
             ["rev-parse", "--verify", "--end-of-options", blob],
             repo,
             (out) => out.trimEnd(),
-            null
+            null,
+            signal
           )
         : ""
     ]);
-    return sources.includes(null) ? null : JSON.stringify([config.stdout, ...sources]);
+    return sources.includes(null)
+      ? null
+      : JSON.stringify([config.stdout, process.env.GIT_NO_REPLACE_OBJECTS, ...sources]);
   }
 
   private async getMailmapFileHash(
     repo: string,
     file: string,
-    readStat: typeof stat
+    readStat: typeof stat,
+    signal?: AbortSignal
   ): Promise<string | null> {
     const location = path.resolve(repo, file);
     try {
@@ -1473,25 +2202,19 @@ export class DataSource {
       ["hash-object", "--no-filters", "--", location],
       repo,
       (out) => out.trimEnd(),
-      null
+      null,
+      signal
     );
   }
 
-  private async getHistoryAncestryFiles(repo: string) {
-    const args = HISTORY_ANCESTRY_FILES.flatMap((file) => ["--git-path", file]);
-    const locations = await this.runGitQuery(["rev-parse", ...args], repo);
-    if (locations.kind !== "ok") return null;
-    // rev-parse emits one path per line. A newline in a path makes this result ambiguous.
-    const files = locations.stdout.split("\n");
-    if (
-      files.pop() !== "" ||
-      files.length !== HISTORY_ANCESTRY_FILES.length ||
-      files.includes("")
-    ) {
-      return null;
-    }
+  private async getHistoryAncestryFiles(repo: string, signal?: AbortSignal) {
     const contents = await Promise.all(
-      files.map(async (file) => {
+      HISTORY_ANCESTRY_FILES.map(async (name) => {
+        // A path can contain newlines. Request each location separately to preserve its bytes.
+        const location = await this.runGitQuery(["rev-parse", "--git-path", name], repo, signal);
+        if (location.kind !== "ok" || !location.stdout.endsWith("\n") || location.stdout.length < 2)
+          return null;
+        const file = location.stdout.slice(0, -1);
         try {
           return await readFile(path.resolve(repo, file), "utf8");
         } catch (error) {
@@ -1502,65 +2225,73 @@ export class DataSource {
     return contents.includes(null) ? null : contents;
   }
 
-  private readRefs(repo: string, showRemoteBranches: boolean) {
-    return this.spawnGit<
-      GitRefData & { snapshot: string | null; searchRefs: string[] | null; singleTip?: string }
-    >(
-      ["show-ref", "-d", "--head"],
-      repo,
-      (stdout) => {
-        const refData: GitRefData = { head: null, refs: [] };
-        const tips = new Set<string>();
-        const replacements: string[] = [];
-        const replaceBase = process.env.GIT_REPLACE_REF_BASE || "refs/replace/";
-        let valid = true;
-        let pageable = true;
-        let lines = stdout.split(eolRegex);
-        for (let i = 0; i < lines.length - 1; i++) {
-          let line = lines[i].split(" ");
-          if (line.length !== 2 || !FULL_OBJECT_ID.test(line[0]) || !line[1]) valid = false;
-          if (line.length < 2) continue;
+  private async readRefs(repo: string, showRemoteBranches: boolean, signal?: AbortSignal) {
+    const result = await this.spawnGitProcess(["show-ref", "-d", "--head"], repo, signal);
+    if (result.kind === "exit" && result.code === 0 && result.stderr === "") {
+      return this.parseRefs(result.stdout, showRemoteBranches);
+    }
+    // A broken hidden remote may leave the local graph and its labels fully readable.
+    const visible = !showRemoteBranches
+      ? await this.runGitQuery(["show-ref", "-d", "--head", "--heads", "--tags"], repo, signal)
+      : null;
+    const stdout =
+      visible?.kind === "ok" ? visible.stdout : result.kind === "exit" ? result.stdout : "";
+    return { ...this.parseRefs(stdout, showRemoteBranches), snapshot: null, searchRefs: null };
+  }
 
-          let hash = line.shift()!;
-          let ref = line.join(" ");
-          if (ref.startsWith(replaceBase)) replacements.push(`${ref}\0${hash}`);
-          // Stashes can insert rows anywhere in the graph. Their reflog is not part of the normal walk.
-          if (ref === "refs/stash") pageable = false;
+  private parseRefs(stdout: string, showRemoteBranches: boolean) {
+    const refData: GitRefData = { head: null, refs: [] };
+    const tips = new Set<string>();
+    const replacements: string[] = [];
+    const remoteTips: [string, string][] = [];
+    const replaceBase = process.env.GIT_REPLACE_REF_BASE || "refs/replace/";
+    let valid = true;
+    let pageable = true;
+    let lines = stdout.split(eolRegex);
+    for (let i = 0; i < lines.length - 1; i++) {
+      let line = lines[i].split(" ");
+      if (line.length !== 2 || !FULL_OBJECT_ID.test(line[0]) || !line[1]) valid = false;
+      if (line.length < 2) continue;
 
-          if (ref.startsWith("refs/heads/")) {
-            refData.refs.push({ hash: hash, name: ref.substring(11), type: "head" });
-          } else if (ref.startsWith("refs/tags/")) {
-            refData.refs.push({
-              hash: hash,
-              name: ref.endsWith("^{}") ? ref.substring(10, ref.length - 3) : ref.substring(10),
-              type: "tag"
-            });
-          } else if (showRemoteBranches && ref.startsWith("refs/remotes/")) {
-            const name = ref.substring(13);
-            tips.add(hash);
-            if (name.endsWith("/HEAD")) continue;
-            refData.refs.push({ hash: hash, name: name, type: "remote" });
-          } else if (ref === "HEAD") {
-            refData.head = hash;
-          }
-          if (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/")) tips.add(hash);
-        }
-        return {
-          ...refData,
-          snapshot: pageable && refData.head !== null ? stdout : null,
-          searchRefs:
-            valid && refData.head !== null && lines[lines.length - 1] === ""
-              ? [
-                  refData.head,
-                  ...refData.refs.map(({ type, name, hash }) => `${type}\0${name}\0${hash}`).sort(),
-                  ...replacements.sort()
-                ]
-              : null,
-          singleTip: tips.size === 1 ? tips.values().next().value : undefined
-        };
-      },
-      { head: null, refs: [], snapshot: null, searchRefs: null }
-    );
+      let hash = line.shift()!;
+      let ref = line.join(" ");
+      if (ref.startsWith("refs/remotes/")) remoteTips.push([ref.substring(13), hash]);
+      if (ref.startsWith(replaceBase)) replacements.push(`${ref}\0${hash}`);
+      // Stashes can insert rows anywhere in the graph. Their reflog is not part of the normal walk.
+      if (ref === "refs/stash") pageable = false;
+
+      if (ref.startsWith("refs/heads/")) {
+        refData.refs.push({ hash: hash, name: ref.substring(11), type: "head" });
+      } else if (ref.startsWith("refs/tags/")) {
+        refData.refs.push({
+          hash: hash,
+          name: ref.endsWith("^{}") ? ref.substring(10, ref.length - 3) : ref.substring(10),
+          type: "tag"
+        });
+      } else if (showRemoteBranches && ref.startsWith("refs/remotes/")) {
+        const name = ref.substring(13);
+        tips.add(hash);
+        if (name.endsWith("/HEAD")) continue;
+        refData.refs.push({ hash: hash, name: name, type: "remote" });
+      } else if (ref === "HEAD") {
+        refData.head = hash;
+      }
+      if (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/")) tips.add(hash);
+    }
+    return {
+      ...refData,
+      remoteTips: remoteTips.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      snapshot: pageable && refData.head !== null ? stdout : null,
+      searchRefs:
+        valid && refData.head !== null && lines[lines.length - 1] === ""
+          ? [
+              refData.head,
+              ...refData.refs.map(({ type, name, hash }) => `${type}\0${name}\0${hash}`).sort(),
+              ...replacements.sort()
+            ]
+          : null,
+      singleTip: tips.size === 1 ? tips.values().next().value : undefined
+    };
   }
 
   public async getNextHistoryPage(
@@ -1572,8 +2303,17 @@ export class DataSource {
       !page ||
       page.token !== request.pageToken ||
       !Number.isSafeInteger(maxCommits) ||
+      maxCommits > MAX_COMMIT_LOAD_COUNT ||
       maxCommits <= page.loaded ||
-      page.query !== historyQuery(repo, branches, showRemoteBranches, authors, commitOrdering)
+      page.query !==
+        historyQuery(
+          repo,
+          branches,
+          showRemoteBranches,
+          authors,
+          commitOrdering,
+          request.extraStarts
+        )
     ) {
       return undefined;
     }
@@ -1605,13 +2345,20 @@ export class DataSource {
             null
           );
     if (fresh === null) return undefined;
-    const [after, worktrees, dirty] = await Promise.all([
-      this.getRefs(repo, showRemoteBranches),
-      this.getWorktrees(repo),
+    const query = { repo, branches, authors, showRemoteBranches, commitOrdering, extraStarts: [] };
+    const [closing, dirty] = await Promise.all([
+      this.readGraphInputs(query),
       getConfig().showUncommittedChanges() ? this.getGitUnsavedChanges(repo) : null
     ]);
+    const { refData: after, worktrees } = closing;
+    const fileRowEvidence: FileRowEvidence =
+      page.fileRowEvidence.kind === "verified" && closing.snapshot === page.fileRowEvidence.snapshot
+        ? page.fileRowEvidence
+        : { kind: "unavailable" };
     if (
       after.snapshot !== page.refs ||
+      !closing.supplementalRowsComplete ||
+      closing.stashes.length > 0 ||
       JSON.stringify(worktrees) !== page.worktrees ||
       dirty !== null ||
       this.historyPage !== page
@@ -1624,6 +2371,7 @@ export class DataSource {
     this.historyPage = next
       ? {
           ...page,
+          fileRowEvidence,
           next,
           token: ++this.historySequence,
           loaded: maxCommits,
@@ -1636,6 +2384,7 @@ export class DataSource {
       repo,
       from: page.token,
       baseCount: page.loaded,
+      fileRowEvidence,
       commits: rows.map((row) => ({
         ...row,
         stash: null,
@@ -1652,13 +2401,16 @@ export class DataSource {
     num: number,
     showRemoteBranches: boolean,
     authors: string[],
-    commitOrdering: CommitOrdering
+    commitOrdering: CommitOrdering,
+    extraStarts: string[] = [],
+    signal?: AbortSignal
   ) {
     return this.spawnGit(
-      this.gitLogArgs(branches, num, showRemoteBranches, authors, commitOrdering),
+      this.gitLogArgs(branches, num, showRemoteBranches, authors, commitOrdering, extraStarts),
       repo,
       parseGitLogCommits,
-      { commits: [], complete: false }
+      { commits: [], complete: false },
+      signal
     );
   }
 
@@ -1667,11 +2419,13 @@ export class DataSource {
     window: number | { skip: number },
     showRemoteBranches: boolean,
     authors: string[],
-    commitOrdering: CommitOrdering
+    commitOrdering: CommitOrdering,
+    extraStarts: string[] = []
   ) {
     const args = [
       "log",
       typeof window === "number" ? `--max-count=${window}` : `--skip=${window.skip}`,
+      "--no-show-signature",
       UTF8_OUTPUT_OPTION,
       `--format=${this.gitLogFormat}`,
       COMMIT_ORDER_FLAGS[commitOrdering],
@@ -1684,6 +2438,11 @@ export class DataSource {
       if (showRemoteBranches) args.push("--remotes");
     }
 
+    for (const hash of new Set(extraStarts)) {
+      if (!FULL_OBJECT_ID.test(hash)) throw new Error(INVALID_COMMIT_HASH_MESSAGE);
+      if (!branches.includes(hash)) args.push(hash);
+    }
+    args.push("--");
     return args;
   }
 
@@ -1692,29 +2451,68 @@ export class DataSource {
    * history, so that a HEAD outside the normal commit window can still be shown.
    * The author filter is shared with the normal log, the branch filter is not.
    */
-  private getPinnedDetachedCommits(repo: string, heads: string[], authors: string[]) {
-    if (heads.length === 0) return Promise.resolve<GitCommit[]>([]);
+  private async getPinnedDetachedCommits(
+    repo: string,
+    heads: string[],
+    authors: string[],
+    signal?: AbortSignal
+  ) {
+    if (heads.length === 0) return { commits: [], complete: true };
 
     const args = [
       "log",
       NO_WALK_SORTED_OPTION,
+      "--no-show-signature",
       UTF8_OUTPUT_OPTION,
       `--format=${this.gitLogFormat}`,
       ...authorFilterArgs(authors),
-      ...heads
+      ...heads,
+      "--"
     ];
 
-    return this.spawnGit<GitCommit[]>(
-      args,
+    const result = await this.spawnGitProcess(args, repo, signal);
+    if (!successfulGitRead(result)) return { commits: [], complete: false };
+    const log = parseGitLogCommits(result.stdout);
+    const returned = new Set(log.commits.map((row) => row.hash));
+    if (
+      !log.complete ||
+      returned.size !== log.commits.length ||
+      log.commits.some((row) => !heads.includes(row.hash))
+    )
+      return { commits: log.commits, complete: false };
+    if (returned.size === heads.length || authors.length === 0)
+      return { commits: log.commits, complete: returned.size === heads.length };
+    // Filtering can legitimately omit heads. Verify the projected IDs before accepting a short read.
+    const ids = await this.runGitQuery(
+      [
+        "log",
+        NO_WALK_SORTED_OPTION,
+        "--no-show-signature",
+        "--format=%H",
+        ...authorFilterArgs(authors),
+        ...heads,
+        "--"
+      ],
       repo,
-      (stdout) => parseGitLogCommits(stdout).commits,
-      []
+      signal
     );
+    return {
+      commits: log.commits,
+      complete:
+        ids.kind === "ok" && ids.stdout === log.commits.map((row) => `${row.hash}\n`).join("")
+    };
   }
 
-  private getGitUnsavedChanges(repo: string) {
+  private getGitUnsavedChanges(repo: string, signal?: AbortSignal) {
     return this.spawnGit<GitUnsavedChanges | null | undefined>(
-      ["status", "-s", "--branch", "--untracked-files", "--porcelain"],
+      [
+        ...(signal ? ["--no-optional-locks"] : []),
+        "status",
+        "-s",
+        "--branch",
+        "--untracked-files",
+        "--porcelain"
+      ],
       repo,
       (stdout) => {
         let lines = stdout.split(eolRegex);
@@ -1722,13 +2520,14 @@ export class DataSource {
           ? { branch: lines[0].substring(3).split("...")[0], changes: lines.length - 2 }
           : null;
       },
-      undefined
+      undefined,
+      signal
     );
   }
 
-  private getAuthors(repo: string) {
-    return this.spawnGit<string[]>(
-      ["shortlog", UTF8_OUTPUT_OPTION, "-s", "HEAD"],
+  private getAuthors(repo: string, signal?: AbortSignal, fallback: string[] | null = []) {
+    return this.spawnGit<string[] | null>(
+      ["shortlog", UTF8_OUTPUT_OPTION, "-s", "HEAD", "--"],
       repo,
       (stdout) => {
         const lines = stdout.split(eolRegex);
@@ -1743,36 +2542,177 @@ export class DataSource {
         }
         return authors.sort();
       },
-      []
+      fallback,
+      signal
     );
   }
 
-  private getStashes(repo: string) {
-    return this.spawnGit<GitStash[]>(
-      ["reflog", UTF8_OUTPUT_OPTION, `--format=${this.gitStashFormat}`, "refs/stash", "--"],
+  private getStashes(repo: string): Promise<GitStash[]>;
+  private getStashes(
+    repo: string,
+    checked: true,
+    signal?: AbortSignal
+  ): Promise<{ stashes: GitStash[]; complete: boolean; tip?: string }>;
+  private async getStashes(repo: string, checked = false, signal?: AbortSignal) {
+    const ref = "refs/stash";
+    const [log, listing] = await Promise.all([
+      this.spawnGitProcess(
+        [
+          "reflog",
+          "--no-show-signature",
+          UTF8_OUTPUT_OPTION,
+          `--format=${this.gitStashFormat}`,
+          ref,
+          "--"
+        ],
+        repo,
+        signal
+      ),
+      checked
+        ? this.spawnGitProcess(
+            ["for-each-ref", "--format=%(objectname) %(refname)", "--", ref],
+            repo,
+            signal
+          )
+        : null
+    ]);
+    const success = successfulGitRead(log);
+    const lines = success ? log.stdout.split(/\r?\n/) : [""];
+    const stashes: GitStash[] = [];
+    let complete = lines.pop() === "" && success;
+    for (const record of lines) {
+      const fields = record.split(gitLogSeparator);
+      if (fields.length !== STASH_FORMAT_FIELD_COUNT || fields[1] === "") {
+        complete = false;
+        continue;
+      }
+      const [hash, parents, selector, author, email, timestamp, message] = fields;
+      const parentHashes = parents.split(" ");
+      const date = parseInt(timestamp, 10);
+      if (
+        !FULL_OBJECT_ID.test(hash) ||
+        !parentHashes.every((parent) => FULL_OBJECT_ID.test(parent)) ||
+        selector !== `${ref}@{${stashes.length}}` ||
+        !Number.isSafeInteger(date) ||
+        String(date) !== timestamp
+      )
+        complete = false;
+      stashes.push({
+        hash,
+        baseHash: parentHashes[0],
+        untrackedFilesHash: parentHashes.length === 3 ? parentHashes[2] : null,
+        selector,
+        author,
+        email,
+        date,
+        message
+      });
+    }
+    if (!checked) return stashes;
+    if (listing?.kind !== "exit" || listing.code !== 0 || listing.stderr !== "")
+      return { stashes, complete: false };
+    const refs = listing.stdout.split("\n");
+    if (refs.pop() !== "") return { stashes, complete: false };
+    let tip: string | undefined;
+    for (const row of refs) {
+      const [hash, name, ...rest] = row.split(" ");
+      if (
+        rest.length ||
+        !FULL_OBJECT_ID.test(hash) ||
+        !name ||
+        (name !== ref && !(name.startsWith(`${ref}/`) && isSafeGitRefArgument(name)))
+      )
+        return { stashes, complete: false };
+      if (name === ref) {
+        if (tip !== undefined) return { stashes, complete: false };
+        tip = hash;
+      }
+    }
+    if (tip === undefined) {
+      // for-each-ref silently omits dangling symbolic refs. rev-parse warns for them.
+      const exact = await this.spawnGitProcess(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", ref],
+        repo,
+        signal
+      );
+      return {
+        stashes,
+        complete: isQuietNegative(exact) && (log.kind === "error" || log.stdout === "")
+      };
+    }
+    if (!complete || tip !== stashes[0]?.hash) return { stashes, complete: false, tip };
+    // A reflog that stops on a whole-record boundary can still omit older stash IDs.
+    const count = await this.runGitQuery(
+      ["rev-list", "--walk-reflogs", "--count", ref, "--"],
       repo,
-      (stdout) => {
-        const lines = stdout.split(eolRegex);
-        const stashes: GitStash[] = [];
-        for (let i = 0; i < lines.length - 1; i++) {
-          const line = lines[i].split(gitLogSeparator);
-          if (line.length !== STASH_FORMAT_FIELD_COUNT || line[1] === "") continue;
-          const parentHashes = line[1].split(" ");
-          stashes.push({
-            hash: line[0],
-            baseHash: parentHashes[0],
-            untrackedFilesHash: parentHashes.length === 3 ? parentHashes[2] : null,
-            selector: line[2],
-            author: line[3],
-            email: line[4],
-            date: parseInt(line[5], 10),
-            message: line[6]
-          });
-        }
-        return stashes;
-      },
-      []
+      signal
     );
+    if (count.kind !== "ok" || count.stdout !== `${stashes.length}\n`)
+      return { stashes, complete: false, tip };
+    return {
+      stashes,
+      tip,
+      complete: await this.verifyStashReflog(
+        repo,
+        stashes.map((stash) => stash.hash),
+        signal
+      )
+    };
+  }
+
+  private async readStashMembership(repo: string, tip: string | undefined, signal?: AbortSignal) {
+    if (!tip) return null;
+    const read = await this.runGitQuery(
+      ["rev-list", "--walk-reflogs", "refs/stash", "--"],
+      repo,
+      signal
+    );
+    if (read.kind !== "ok") return null;
+    const hashes = read.stdout.split("\n");
+    if (
+      hashes.pop() !== "" ||
+      hashes[0] !== tip ||
+      !hashes.every((hash) => FULL_OBJECT_ID.test(hash))
+    )
+      return null;
+    const count = await this.runGitQuery(
+      ["rev-list", "--walk-reflogs", "--count", "refs/stash", "--"],
+      repo,
+      signal
+    );
+    if (count.kind !== "ok" || count.stdout !== `${hashes.length}\n`) return null;
+    return (await this.verifyStashReflog(repo, hashes, signal)) ? new Set(hashes) : null;
+  }
+
+  private async verifyStashReflog(repo: string, hashes: readonly string[], signal?: AbortSignal) {
+    const location = await this.runGitQuery(
+      ["rev-parse", "--git-path", "logs/refs/stash"],
+      repo,
+      signal
+    );
+    if (location.kind !== "ok" || !location.stdout.endsWith("\n") || location.stdout.length < 2)
+      return false;
+    try {
+      // Both Git projections skip malformed lines. Compare every raw record with its displayed stash.
+      const raw = await readFile(path.resolve(repo, location.stdout.slice(0, -1)), {
+        encoding: "latin1",
+        signal
+      });
+      const records = raw.split("\n");
+      if (records.pop() !== "" || records.length !== hashes.length) return false;
+      return records.every((line, i) => {
+        const hash = hashes[hashes.length - 1 - i];
+        return (
+          FULL_OBJECT_ID.test(line.slice(0, hash.length)) &&
+          line.startsWith(` ${hash} `, hash.length)
+        );
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+      // Reftable stores reflogs in its tables. Its records were checked through the Git reads above.
+      const format = await this.runGitQuery(["rev-parse", "--show-ref-format"], repo, signal);
+      return format.kind === "ok" && format.stdout === "reftable\n";
+    }
   }
 
   private buildDiffStatArgs(statOption: string, ...refs: string[]): string[] {
@@ -1808,7 +2748,8 @@ export class DataSource {
     const fileLookup: { [file: string]: number } = {};
     let ns = 0;
     while (ns < nameStatusFields.length && nameStatusFields[ns] !== "") {
-      const statusChar = (nameStatusFields[ns] ?? "")[0] ?? "";
+      const gitStatus = (nameStatusFields[ns] ?? "")[0] ?? "";
+      const statusChar = gitStatus === "T" ? "M" : gitStatus;
       if (!VALID_FILE_CHANGE_TYPES.has(statusChar)) break;
       if (statusChar === "R") {
         const oldFilePath = getPathFromStr(nameStatusFields[ns + 1] ?? "");
@@ -1878,7 +2819,7 @@ export class DataSource {
         "diff",
         statOption,
         DIFF_FIND_RENAMES_OPTION,
-        DIFF_FILTER_AMDR_OPTION,
+        COMMITTED_FILE_DIFF_FILTER,
         NULL_BYTE_OPTION,
         `${commitHash}^`,
         commitHash
@@ -1890,7 +2831,7 @@ export class DataSource {
       "-r",
       "--root",
       DIFF_FIND_RENAMES_OPTION,
-      DIFF_FILTER_AMDR_OPTION,
+      COMMITTED_FILE_DIFF_FILTER,
       NULL_BYTE_OPTION,
       commitHash
     ];
@@ -1950,12 +2891,16 @@ export class DataSource {
     return lines.join("\n");
   }
 
-  private async runGitQuery(args: string[], repo: string): Promise<GitQueryResult> {
-    const result = await this.spawnGitProcess(args, repo);
+  private async runGitQuery(
+    args: string[],
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<GitQueryResult> {
+    const result = await this.spawnGitProcess(args, repo, signal);
     if (result.kind === "error") {
       return { kind: "error", status: result.error.message.split(eolRegex).join("\n") };
     }
-    if (result.code === 0) {
+    if (successfulGitRead(result)) {
       return { kind: "ok", stdout: result.stdout };
     }
     const lines = (result.stderr !== "" ? result.stderr : result.stdout).split(eolRegex);
@@ -1968,10 +2913,11 @@ export class DataSource {
     args: string[],
     repo: string,
     successValue: { (stdout: string): T },
-    errorValue: T
+    errorValue: T,
+    signal?: AbortSignal
   ): Promise<T> {
-    const result = await this.spawnGitProcess(args, repo);
-    return result.kind === "exit" && result.code === 0 ? successValue(result.stdout) : errorValue;
+    const result = await this.spawnGitProcess(args, repo, signal);
+    return successfulGitRead(result) ? successValue(result.stdout) : errorValue;
   }
 
   private spawnGitChild(args: string[], repo: string) {
@@ -1980,16 +2926,21 @@ export class DataSource {
 
   private spawnGitProcess(
     args: string[],
-    repo: string
-  ): Promise<
-    | { kind: "error"; error: Error }
-    | { kind: "exit"; code: number | null; stdout: string; stderr: string }
-  > {
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<GitProcessResult> {
     return new Promise((resolve) => {
+      const cancelled = () => resolve({ kind: "error", error: new Error("Git read cancelled.") });
+      if (signal?.aborted) return cancelled();
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
       let err = false;
       const cmd = this.spawnGitChild(args, repo);
+      const abort = () => {
+        cmd.kill();
+        cancelled();
+      };
+      signal?.addEventListener("abort", abort, { once: true });
       cmd.stdout.on("data", (d: string | Buffer) => {
         stdoutChunks.push(Buffer.from(d));
       });
@@ -1997,17 +2948,25 @@ export class DataSource {
         stderrChunks.push(Buffer.from(d));
       });
       cmd.on("error", (e: Error) => {
+        signal?.removeEventListener("abort", abort);
         resolve({ kind: "error", error: e });
         err = true;
       });
       cmd.on("close", (code: number | null) => {
+        signal?.removeEventListener("abort", abort);
         if (err) return;
-        resolve({
-          kind: "exit",
-          code,
-          stdout: Buffer.concat(stdoutChunks).toString(),
-          stderr: Buffer.concat(stderrChunks).toString()
-        });
+        if (signal?.aborted) return cancelled();
+        const bytes = Buffer.concat(stdoutChunks);
+        try {
+          resolve({
+            kind: "exit",
+            code,
+            stdout: signal === undefined ? bytes.toString() : strictUtf8.decode(bytes),
+            stderr: Buffer.concat(stderrChunks).toString()
+          });
+        } catch (error) {
+          resolve({ kind: "error", error: error as Error });
+        }
       });
     });
   }

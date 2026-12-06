@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import { AvatarManager } from "./avatarManager";
-import { getConfig, MIN_COMMIT_LOAD_COUNT, normalizeCommitLoadCount } from "./config";
+import { getConfig } from "./config";
 import { COMMIT_ORDER_FLAGS, DataSource } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
@@ -16,11 +16,22 @@ import { RepoManager } from "./repoManager";
 import type { SavedDiffFileSystem } from "./savedDiffFileSystem";
 import {
   type CheckoutBranchResult,
+  type EntryKey,
+  type FileGraphQuery,
+  type FileHistoryEntry,
+  type FileResolution,
   type GitCommandStatus,
   GitFileChangeType,
   GitKeizuViewState,
   GitRepoSet,
+  MAX_COMMIT_LOAD_COUNT,
+  MIN_COMMIT_LOAD_COUNT,
+  normalizeCommitLoadCount,
+  type ProbeInput,
+  type ProbeResult,
+  projectHistoryDepth,
   type RequestCancelHistorySearch,
+  type RequestLoadBranches,
   RequestMessage,
   type RequestNextHistorySearch,
   type RequestPush,
@@ -29,8 +40,12 @@ import {
   type ResponseCheckoutBranch,
   ResponseMessage,
   type ResponsePush,
+  sameEntryKey,
   type SearchOwner,
   UNCOMMITTED_CHANGES_HASH,
+  type WorktreeFile,
+  type WorktreeHistoryEvent,
+  type WorktreeHistoryRequest,
   WorktreePathViewState
 } from "./types";
 import {
@@ -84,15 +99,110 @@ function currentWorktreePathViewState(): WorktreePathViewState {
   };
 }
 
+interface WorktreeLaunch {
+  releaseFocus?: () => void;
+  id: string;
+  controller: AbortController;
+  phase:
+    | "resolving"
+    | "opening"
+    | "bound"
+    | "walking"
+    | "entries"
+    | "probing"
+    | "found"
+    | "applying"
+    | "ready"
+    | "ended";
+  file?: WorktreeFile;
+  key?: EntryKey;
+  entries?: FileHistoryEntry[] | null;
+  serial: number;
+  pagedDepth?: number;
+  proof?: { found: Extract<ProbeResult, { kind: "found" }>; depth: number };
+}
+
+function validFileProbe(
+  input: ProbeInput,
+  file: WorktreeFile,
+  activeStarts: readonly string[]
+): boolean {
+  const query = input?.query;
+  if (!query || query.repo !== file.repo || !Array.isArray(query.extraStarts)) return false;
+  const allowed = new Set(activeStarts);
+  if (file.branchRef === null) allowed.add(file.originHash);
+  const prefix = input.prefix;
+  return (
+    Number.isSafeInteger(input.depth) &&
+    input.depth >= MIN_COMMIT_LOAD_COUNT &&
+    input.depth <= MAX_COMMIT_LOAD_COUNT &&
+    typeof query.showRemoteBranches === "boolean" &&
+    Object.prototype.hasOwnProperty.call(COMMIT_ORDER_FLAGS, query.commitOrdering) &&
+    Array.isArray(query.branches) &&
+    query.branches.every((branch) => typeof branch === "string") &&
+    Array.isArray(query.authors) &&
+    query.authors.every((author) => typeof author === "string" && !author.includes("\0")) &&
+    query.extraStarts.every((start) => allowed.has(start)) &&
+    query.extraStarts.length === new Set(query.extraStarts).size &&
+    ((prefix === null && input.appliedRows === null) ||
+      (prefix?.kind === "verified" &&
+        typeof prefix.snapshot === "string" &&
+        Array.isArray(prefix.hashes) &&
+        prefix.hashes.length <= input.depth &&
+        input.appliedRows?.kind === "verified" &&
+        typeof input.appliedRows.snapshot === "string"))
+  );
+}
+
+function worktreeResourcePath(resource: unknown, context: vscode.ExtensionContext): string | null {
+  if (!(resource instanceof vscode.Uri) || resource.query || resource.fragment) return null;
+  if (resource.scheme === "file") return path.isAbsolute(resource.fsPath) ? resource.fsPath : null;
+  if (
+    resource.scheme !== "vscode-remote" ||
+    !resource.authority ||
+    !vscode.env.remoteName ||
+    context.extension.extensionKind !== vscode.ExtensionKind.Workspace
+  )
+    return null;
+  const roots = [
+    context.extensionUri,
+    vscode.workspace.workspaceFile,
+    ...(vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri)
+  ];
+  if (
+    !roots.some((root) => root?.scheme === resource.scheme && root.authority === resource.authority)
+  )
+    return null;
+  const native = resource.with({ scheme: "file", authority: "" }).fsPath;
+  return path.isAbsolute(native) && vscode.Uri.file(native).path === resource.path ? native : null;
+}
+
+function fileResolutionMessage(result: Exclude<FileResolution, { kind: "ok" }>): string {
+  switch (result.kind) {
+    case "absent":
+      return hostT("“{0}” is absent from this worktree’s HEAD.", result.filePath);
+    case "ineligible":
+      return hostT("Choose a file in a Git worktree to show its history.");
+    case "unborn":
+      return hostT("This worktree has no HEAD commit yet.");
+    case "unsupported":
+      return hostT("File history requires a repository with 40-character commit IDs.");
+    case "changed":
+      return hostT("The worktree checkout changed. Run Show File History again.");
+    case "error":
+      return hostT("Unable to look up file history in this worktree.");
+  }
+}
+
 export class GitKeizuView {
   public static currentPanel: GitKeizuView | undefined;
   // Opens are applied in invocation order: several SCM buttons can be pressed before their
   // registration checks resolve, and the most recently pressed repository must end up selected
   // regardless of which check finishes first.
   private static lastOpen: Promise<void> = Promise.resolve();
-  // Bumped whenever a panel is closed so that an open still waiting on its registration or on
-  // an earlier open does not recreate a tab the user closed in the meantime.
-  private static panelCloseCount = 0;
+  // Closing the panel or starting a file-menu command supersedes older queued SCM opens.
+  private static openGeneration = 0;
+  private static launch?: WorktreeLaunch;
 
   private readonly panel: vscode.WebviewPanel;
   private readonly extensionPath: string;
@@ -112,6 +222,11 @@ export class GitKeizuView {
   private reposChangedWhileHidden: boolean = false;
   private currentRepo: string | null = null;
   private viewId?: string;
+  private historyReady = false;
+  private historyLoadIncrement = MIN_COMMIT_LOAD_COUNT;
+  private selection?: RequestLoadBranches;
+  private watchedRepo: string | null = null;
+  private activeWorktree?: { key: EntryKey; starts: string[] };
   private searchGeneration = 0;
   private search?: {
     owner: SearchOwner;
@@ -122,6 +237,360 @@ export class GitKeizuView {
     pending: boolean;
   };
 
+  public static async showFileHistory(
+    getResource: () => unknown,
+    context: vscode.ExtensionContext,
+    dataSource: DataSource,
+    extensionState: ExtensionState,
+    avatarManager: AvatarManager,
+    repoManager: RepoManager,
+    savedDiffs: SavedDiffFileSystem
+  ): Promise<void> {
+    GitKeizuView.revokeLaunch();
+    GitKeizuView.invalidateOpenQueue();
+    const launch: WorktreeLaunch = {
+      id: crypto.randomUUID(),
+      controller: new AbortController(),
+      serial: 0,
+      phase: "resolving"
+    };
+    GitKeizuView.launch = launch;
+    const owner = () => GitKeizuView.launch === launch;
+    GitKeizuView.currentPanel?.armLaunch(launch);
+    const initialEditor = vscode.window.activeTextEditor;
+    const tabs = vscode.window.tabGroups;
+    const initialTab = tabs.activeTabGroup.activeTab;
+    const interrupt = () => {
+      if (owner() && launch.phase === "resolving") GitKeizuView.revokeLaunch();
+    };
+    const checkTab = () => {
+      if (tabs.activeTabGroup.activeTab !== initialTab) interrupt();
+    };
+    const listeners = [
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        if (editor !== initialEditor) interrupt();
+      }),
+      tabs.onDidChangeTabs(checkTab),
+      tabs.onDidChangeTabGroups(checkTab),
+      vscode.window.onDidChangeWindowState((state) => {
+        if (!state.focused) interrupt();
+      })
+    ];
+    const release = () => {
+      for (const listener of listeners.splice(0)) listener.dispose();
+    };
+    launch.controller.signal.addEventListener("abort", release, { once: true });
+    const fail = (result: Exclude<FileResolution, { kind: "ok" }>) => {
+      if (!owner()) return;
+      GitKeizuView.revokeLaunch();
+      void vscode.window.showInformationMessage(fileResolutionMessage(result));
+    };
+    try {
+      const native = worktreeResourcePath(getResource(), context);
+      // A sidebar can take focus without changing the active editor, tab, or window.
+      // Hold an observable workbench focus owner until the panel can take over.
+      if (native !== null) {
+        const progress = vscode.window.createQuickPick();
+        progress.placeholder = hostT("Looking up file history…");
+        progress.busy = true;
+        progress.ignoreFocusOut = false;
+        const releaseFocus = () => {
+          launch.releaseFocus = undefined;
+          launch.controller.signal.removeEventListener("abort", releaseFocus);
+          progress.dispose();
+        };
+        launch.releaseFocus = releaseFocus;
+        progress.onDidHide(() => {
+          if (owner() && launch.releaseFocus === releaseFocus) GitKeizuView.revokeLaunch();
+        });
+        launch.controller.signal.addEventListener("abort", releaseFocus, { once: true });
+        progress.show();
+      }
+      const result =
+        native === null
+          ? { kind: "ineligible" as const }
+          : await dataSource.resolveWorktreeFile(native, launch.controller.signal);
+      if (!owner()) return;
+      if (result.kind !== "ok") {
+        fail(result);
+        return;
+      }
+      const root = vscode.Uri.file(result.file.repo);
+      if (getPathFromUri(root) !== result.file.repo) {
+        fail({ kind: "ineligible" });
+        return;
+      }
+      await repoManager.registerRepoFromUri(root, launch.controller.signal);
+      if (!owner()) return;
+      if (!Object.prototype.hasOwnProperty.call(repoManager.getRepos(), result.file.repo)) {
+        fail({ kind: "error" });
+        return;
+      }
+      // From here the active tab/editor transition belongs to our synchronous reveal.
+      launch.phase = "opening";
+      launch.file = result.file;
+      release();
+      const panel = GitKeizuView.currentPanel;
+      if (panel) {
+        if (!panel.panel.visible) panel.panel.reveal(initialEditor?.viewColumn, true);
+        if (panel.isPanelVisible && panel.panel.visible) panel.deliverLaunch();
+      } else {
+        GitKeizuView.createPanel(
+          context.extensionPath,
+          dataSource,
+          extensionState,
+          avatarManager,
+          repoManager,
+          savedDiffs,
+          initialEditor?.viewColumn,
+          true
+        );
+      }
+    } catch {
+      fail({ kind: "error" });
+    } finally {
+      release();
+      launch.controller.signal.removeEventListener("abort", release);
+    }
+  }
+
+  private static revokeLaunch(): void {
+    const launch = GitKeizuView.launch;
+    if (!launch) return;
+    GitKeizuView.launch = undefined;
+    launch.controller.abort();
+    if (launch.key)
+      GitKeizuView.currentPanel?.sendMessage({ command: "revokeWorktreeHistory", ...launch.key });
+  }
+
+  private armLaunch(launch: WorktreeLaunch): void {
+    if (this.historyReady && this.viewId && this.panel.visible) {
+      this.sendMessage({
+        command: "armWorktreeHistory",
+        invocationId: launch.id,
+        viewId: this.viewId
+      });
+    }
+  }
+
+  private deliverLaunch(refresh = false): boolean {
+    const launch = GitKeizuView.launch;
+    if (
+      !launch ||
+      launch.phase !== "opening" ||
+      !launch.file ||
+      !this.historyReady ||
+      !this.viewId ||
+      !this.panel.visible
+    )
+      return false;
+    const key = {
+      invocationId: launch.id,
+      viewId: this.viewId,
+      repo: launch.file.repo,
+      originHash: launch.file.originHash
+    };
+    // A retained document can miss the launch while hidden and still hold an older arm.
+    // Bind the visible document to this invocation before it receives the captured file.
+    this.armLaunch(launch);
+    launch.key = key;
+    launch.phase = "bound";
+    launch.releaseFocus?.();
+    this.panel.reveal(this.panel.viewColumn);
+    const focusListener = vscode.window.onDidChangeWindowState((state) => {
+      if (!state.focused && GitKeizuView.launch === launch)
+        this.sendMessage({ command: "worktreeHistoryFocusLost", ...key });
+    });
+    launch.controller.signal.addEventListener("abort", () => focusListener.dispose(), {
+      once: true
+    });
+    this.sendMessage({
+      command: "beginWorktreeHistory",
+      ...key,
+      focusGraph: true,
+      file: launch.file,
+      ...(refresh ? { refresh: true } : {})
+    });
+    return true;
+  }
+
+  private async handleWorktreeHistory(msg: WorktreeHistoryRequest): Promise<void> {
+    if (!this.viewId || msg.viewId !== this.viewId) return;
+    const launch = GitKeizuView.launch;
+    if (msg.command === "fileHistoryViewReady") {
+      this.historyReady = true;
+      if (launch?.phase === "resolving") this.armLaunch(launch);
+      this.deliverLaunch();
+      return;
+    }
+    if (msg.command === "worktreeHistoryViewAction") {
+      if (launch?.id === msg.invocationId) GitKeizuView.revokeLaunch();
+      if (msg.action === "leave" && this.activeWorktree?.key.invocationId === msg.invocationId)
+        this.activeWorktree = undefined;
+      return;
+    }
+    if (!launch?.key || !launch.file || !sameEntryKey(msg, launch.key)) return;
+    const { key, file } = launch;
+    if (msg.command === "finishWorktreeHistory") {
+      if (msg.outcome === "selected") {
+        const loaded = msg.loaded && !!launch.entries?.length;
+        if (
+          !loaded &&
+          launch.phase !== "ready" &&
+          (launch.phase !== "entries" || launch.serial !== 0)
+        )
+          return;
+        const starts =
+          !loaded && launch.proof
+            ? launch.proof.found.query.extraStarts
+            : this.worktreeStarts(file.repo);
+        this.activeWorktree = { key, starts };
+      }
+      GitKeizuView.launch = undefined;
+      launch.controller.abort();
+      return;
+    }
+    if (msg.command === "probeWorktreeHistory" || msg.command === "applyWorktreeHistory") {
+      if (msg.serial !== launch.serial + 1 || !Number.isSafeInteger(msg.serial)) return;
+      if (msg.command === "probeWorktreeHistory") {
+        if (launch.phase !== "entries" || !launch.entries?.length) return;
+        if (!validFileProbe(msg.input, file, this.worktreeStarts(file.repo))) {
+          launch.serial = msg.serial;
+          launch.phase = "ended";
+          this.sendMessage({
+            command: "worktreeHistoryProbe",
+            ...key,
+            serial: msg.serial,
+            result: { kind: "error" }
+          });
+          return;
+        }
+        launch.serial = msg.serial;
+        launch.phase = "probing";
+        let result: ProbeResult;
+        try {
+          result = await this.dataSource.probeFileHistory(
+            msg.input,
+            new Set(launch.entries.map((entry) => entry.hash)),
+            launch.controller.signal
+          );
+        } catch {
+          result = { kind: "error" };
+        }
+        if (GitKeizuView.launch !== launch || this.viewId !== key.viewId) return;
+        if (result.kind === "found") {
+          launch.proof = {
+            found: result,
+            depth: projectHistoryDepth(msg.input.depth, result.position, this.historyLoadIncrement)
+          };
+          launch.phase = "found";
+        } else launch.phase = result.kind === "end" ? "entries" : "ended";
+        this.sendMessage({ command: "worktreeHistoryProbe", ...key, serial: msg.serial, result });
+      } else {
+        const proof = launch.proof;
+        if (
+          (launch.phase !== "found" && launch.phase !== "ready") ||
+          !proof ||
+          msg.proofId !== proof.found.proofId
+        )
+          return;
+        launch.serial = msg.serial;
+        if (
+          !Number.isSafeInteger(msg.depth) ||
+          (msg.depth !== proof.depth && msg.depth !== Math.max(proof.depth, launch.pagedDepth ?? 0))
+        ) {
+          launch.phase = "ended";
+          this.sendMessage({
+            command: "worktreeHistoryGraph",
+            ...key,
+            serial: msg.serial,
+            proofId: msg.proofId,
+            result: { kind: "error" }
+          });
+          return;
+        }
+        launch.phase = "applying";
+        const result = await this.stageFileGraph(
+          proof.found.query,
+          msg.proofId,
+          msg.depth,
+          launch.controller.signal
+        );
+        if (GitKeizuView.launch !== launch || this.viewId !== key.viewId) return;
+        launch.phase = result.kind === "ready" ? "ready" : "ended";
+        this.sendMessage({
+          command: "worktreeHistoryGraph",
+          ...key,
+          serial: msg.serial,
+          proofId: msg.proofId,
+          result
+        });
+      }
+      return;
+    }
+    if (launch.phase !== "bound") return;
+    launch.phase = "walking";
+    let entries: FileHistoryEntry[] | null;
+    try {
+      entries = await this.dataSource.getFileHistory(
+        file.repo,
+        file.originHash,
+        file.filePath,
+        launch.controller.signal,
+        "worktree"
+      );
+    } catch {
+      entries = null;
+    }
+    if (GitKeizuView.launch !== launch || this.viewId !== key.viewId) return;
+    launch.entries = entries;
+    launch.phase = "entries";
+    this.sendMessage({
+      command: "worktreeHistoryEntries",
+      ...key,
+      entries
+    });
+  }
+
+  private worktreeStarts(repo: string): string[] {
+    return this.activeWorktree?.key.repo === repo ? this.activeWorktree.starts : [];
+  }
+
+  private allowsWorktreeStarts(repo: string, starts?: string[]): boolean {
+    if (starts === undefined) return true;
+    if (!Array.isArray(starts)) return false;
+    const approved = this.worktreeStarts(repo);
+    return (
+      starts.length === 0 ||
+      (starts.length === approved.length && starts.every((start, i) => start === approved[i]))
+    );
+  }
+
+  private async stageFileGraph(
+    query: FileGraphQuery,
+    proofId: string,
+    depth: number,
+    signal: AbortSignal
+  ): Promise<Extract<WorktreeHistoryEvent, { command: "worktreeHistoryGraph" }>["result"]> {
+    try {
+      const branches = await this.dataSource.getBranches(
+        query.repo,
+        query.showRemoteBranches,
+        signal
+      );
+      if (signal.aborted) return { kind: "cancelled" };
+      if (branches.error) return { kind: "error" };
+      if (query.branches.some((branch) => !branches.branches.includes(branch)))
+        return { kind: "changed" };
+      const result = await this.dataSource.materializeFileHistory(proofId, depth, signal);
+      return result.kind === "ready"
+        ? { ...result, branches: { branches: branches.branches, head: branches.head } }
+        : result;
+    } catch {
+      return { kind: signal.aborted ? "cancelled" : "error" };
+    }
+  }
+
   public static createOrShow(
     extensionPath: string,
     dataSource: DataSource,
@@ -131,6 +600,7 @@ export class GitKeizuView {
     savedDiffs: SavedDiffFileSystem,
     rootUri?: vscode.Uri
   ): Promise<void> {
+    GitKeizuView.revokeLaunch();
     const previousOpen = GitKeizuView.lastOpen;
     const currentOpen = GitKeizuView.open(
       previousOpen,
@@ -144,6 +614,11 @@ export class GitKeizuView {
     );
     GitKeizuView.lastOpen = GitKeizuView.settled(previousOpen, currentOpen);
     return currentOpen;
+  }
+
+  private static invalidateOpenQueue(): void {
+    GitKeizuView.openGeneration++;
+    GitKeizuView.lastOpen = Promise.resolve();
   }
 
   // The queue link must cover the predecessor as well as this open: an open that fails
@@ -174,10 +649,10 @@ export class GitKeizuView {
     const column = vscode.window.activeTextEditor
       ? vscode.window.activeTextEditor.viewColumn
       : undefined;
-    const panelCloseCountAtStart = GitKeizuView.panelCloseCount;
+    const generation = GitKeizuView.openGeneration;
 
+    const repo = rootUri && getPathFromUri(rootUri);
     if (rootUri !== undefined) {
-      extensionState.setLastActiveRepo(getPathFromUri(rootUri));
       // The first render reads the registered repo set, so the SCM repo must be registered
       // before the panel exists; otherwise a workspace whose root is not a repo gets the
       // "unable to load" page.
@@ -185,26 +660,51 @@ export class GitKeizuView {
       await previousOpen;
     }
 
-    // A panel was closed while this call was waiting: drop the open rather than reopening a tab
-    // the user closed on purpose.
-    if (GitKeizuView.panelCloseCount !== panelCloseCountAtStart) {
+    if (generation !== GitKeizuView.openGeneration) {
       return;
     }
 
-    if (GitKeizuView.currentPanel) {
-      GitKeizuView.currentPanel.panel.reveal(column);
-      if (rootUri !== undefined) {
-        GitKeizuView.currentPanel.selectRepoFromUri(rootUri, repoManager);
-      }
+    const panel = GitKeizuView.currentPanel;
+    if (panel && rootUri && repo !== undefined && !(repo in repoManager.getRepos())) {
+      await repoManager.registerRepoFromUri(rootUri);
+      if (generation !== GitKeizuView.openGeneration || panel !== GitKeizuView.currentPanel) return;
+    }
+    if (repo !== undefined) extensionState.setLastActiveRepo(repo);
+    if (panel) {
+      panel.panel.reveal(column);
+      if (repo !== undefined) panel.sendMessage({ command: "selectRepo", repo });
       return;
     }
 
+    GitKeizuView.createPanel(
+      extensionPath,
+      dataSource,
+      extensionState,
+      avatarManager,
+      repoManager,
+      savedDiffs,
+      column
+    );
+  }
+
+  private static createPanel(
+    extensionPath: string,
+    dataSource: DataSource,
+    extensionState: ExtensionState,
+    avatarManager: AvatarManager,
+    repoManager: RepoManager,
+    savedDiffs: SavedDiffFileSystem,
+    column: vscode.ViewColumn | undefined,
+    preserveFocus = false
+  ): void {
     // The panel option is fixed at creation, so the same value must drive the re-show behaviour.
     const retainContextWhenHidden = getConfig().retainContextWhenHidden();
     const panel = vscode.window.createWebviewPanel(
       "git-keizu",
       "Git Keizu",
-      column || vscode.ViewColumn.One,
+      preserveFocus
+        ? { viewColumn: column ?? vscode.ViewColumn.One, preserveFocus }
+        : (column ?? vscode.ViewColumn.One),
       {
         enableScripts: true,
         retainContextWhenHidden: retainContextWhenHidden,
@@ -259,6 +759,9 @@ export class GitKeizuView {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.onDidChangeViewState(
       () => {
+        const launch = GitKeizuView.launch;
+        if (!this.panel.active && launch?.key && launch.key.viewId === this.viewId)
+          this.sendMessage({ command: "worktreeHistoryFocusLost", ...launch.key });
         if (this.panel.visible !== this.isPanelVisible) {
           if (this.panel.visible) {
             if (this.canReuseRetainedWebview()) {
@@ -269,6 +772,8 @@ export class GitKeizuView {
           } else {
             if (!this.retainContextWhenHidden) this.invalidateSearchView();
             this.currentRepo = null;
+            this.selection = undefined;
+            this.watchedRepo = null;
             this.repoFileWatcher.stop();
           }
           this.isPanelVisible = this.panel.visible;
@@ -329,6 +834,14 @@ export class GitKeizuView {
       async (msg: RequestMessage) => {
         if (this.dataSource === null) return;
         switch (msg.command) {
+          case "fileHistoryViewReady":
+          case "worktreeHistoryApplied":
+          case "probeWorktreeHistory":
+          case "applyWorktreeHistory":
+          case "finishWorktreeHistory":
+          case "worktreeHistoryViewAction":
+            await this.handleWorktreeHistory(msg);
+            return;
           case "startHistorySearch":
           case "nextHistorySearch":
           case "verifyHistorySearch":
@@ -363,19 +876,18 @@ export class GitKeizuView {
               this.avatarManager.fetchAvatarImage(msg.email, msg.repo, msg.commits);
               break;
             case "fileHistory":
-              if (Number.isSafeInteger(msg.requestId) && msg.requestId > 0) {
-                this.sendMessage({
-                  command: "fileHistory",
-                  repo: msg.repo,
-                  requestId: msg.requestId,
-                  anchorHash: msg.anchorHash,
-                  filePath: msg.filePath,
-                  entries: await this.dataSource.getFileHistory(
-                    msg.repo,
-                    msg.anchorHash,
-                    msg.filePath
-                  )
-                });
+              if (
+                this.viewId &&
+                msg.viewId === this.viewId &&
+                Number.isSafeInteger(msg.requestId) &&
+                msg.requestId > 0
+              ) {
+                const entries = await this.dataSource.getFileHistory(
+                  msg.repo,
+                  msg.anchorHash,
+                  msg.filePath
+                );
+                if (msg.viewId === this.viewId) this.sendMessage({ ...msg, entries });
               }
               break;
             case "checkoutBranch": {
@@ -499,33 +1011,29 @@ export class GitKeizuView {
                 });
               }
               break;
-            case "loadBranches": {
-              const branchData = await this.dataSource.getBranches(
-                msg.repo,
-                msg.showRemoteBranches
-              );
-              const isRepo = branchData.error
-                ? await this.dataSource.isGitRepository(msg.repo)
-                : true;
-              this.sendMessage({
-                command: "loadBranches",
-                requestId: msg.requestId,
-                branches: branchData.branches,
-                head: branchData.head,
-                hard: msg.hard,
-                isRepo: isRepo
-              });
-              if (msg.repo !== this.currentRepo) {
-                this.currentRepo = msg.repo;
-                this.extensionState.setLastActiveRepo(msg.repo);
-                const watchRoots = await this.dataSource.getRepositoryStateWatchPaths(msg.repo);
-                this.repoFileWatcher.start(watchRoots);
-              }
+            case "loadBranches":
+              await this.loadBranches(msg);
               break;
-            }
             case "loadCommits": {
+              const ownsStarts = () =>
+                this.allowsWorktreeStarts(msg.repo, msg.extraStarts) &&
+                (!msg.extraStarts?.length ||
+                  (!!msg.worktreeOwner &&
+                    !!this.activeWorktree &&
+                    sameEntryKey(msg.worktreeOwner, this.activeWorktree.key)));
+              if (!ownsStarts()) break;
+              const launch = GitKeizuView.launch;
+              if (
+                launch?.key?.repo === msg.repo &&
+                launch.key.viewId === this.viewId &&
+                Number.isSafeInteger(msg.maxCommits) &&
+                msg.maxCommits <= MAX_COMMIT_LOAD_COUNT
+              ) {
+                launch.pagedDepth = Math.max(launch.pagedDepth ?? 0, msg.maxCommits);
+              }
               if (msg.pageToken !== undefined) {
                 const page = await this.dataSource.getNextHistoryPage(msg);
+                if (!ownsStarts()) break;
                 if (page !== undefined) {
                   this.sendMessage(page);
                   break;
@@ -540,7 +1048,8 @@ export class GitKeizuView {
                   normalizeCommitLoadCount(msg.maxCommits, MIN_COMMIT_LOAD_COUNT),
                   msg.showRemoteBranches,
                   msg.authors,
-                  msg.commitOrdering
+                  msg.commitOrdering,
+                  ...(msg.extraStarts?.length ? [msg.extraStarts] : [])
                 )),
                 hard: msg.hard
               });
@@ -795,6 +1304,47 @@ export class GitKeizuView {
     );
   }
 
+  private async loadBranches(msg: RequestLoadBranches): Promise<void> {
+    const previous = this.selection;
+    if (
+      !this.viewId ||
+      msg.viewId !== this.viewId ||
+      !this.panel.visible ||
+      !Number.isSafeInteger(msg.selectionGeneration) ||
+      msg.selectionGeneration < 0 ||
+      (previous &&
+        (msg.selectionGeneration < previous.selectionGeneration ||
+          (msg.selectionGeneration === previous.selectionGeneration && msg.repo !== previous.repo)))
+    )
+      return;
+    this.selection = msg;
+    // Once the webview selects a repository, its graph and watcher outlive the lookup.
+    const current = () =>
+      this.selection === msg && this.viewId === msg.viewId && this.panel.visible;
+    const data = await this.dataSource.getBranches(msg.repo, msg.showRemoteBranches);
+    if (!current()) return;
+    const isRepo = !data.error || (await this.dataSource.isGitRepository(msg.repo));
+    if (!current()) return;
+    this.sendMessage({
+      command: "loadBranches",
+      requestId: msg.requestId,
+      branches: data.branches,
+      head: data.head,
+      hard: msg.hard,
+      ...(data.error ? { error: true as const } : {}),
+      isRepo
+    });
+    if (this.currentRepo !== msg.repo) {
+      this.currentRepo = msg.repo;
+      this.extensionState.setLastActiveRepo(msg.repo);
+    }
+    if (this.watchedRepo === msg.repo) return;
+    const roots = await this.dataSource.getRepositoryStateWatchPaths(msg.repo);
+    if (!current()) return;
+    this.repoFileWatcher.start(roots);
+    this.watchedRepo = msg.repo;
+  }
+
   public sendMessage(msg: ResponseMessage) {
     this.panel.webview.postMessage(msg);
   }
@@ -805,6 +1355,11 @@ export class GitKeizuView {
   }
 
   private invalidateSearchView() {
+    if (this.viewId && GitKeizuView.launch?.key?.viewId === this.viewId)
+      GitKeizuView.revokeLaunch();
+    this.activeWorktree = undefined;
+    this.selection = undefined;
+    this.historyReady = false;
     this.viewId = undefined;
     this.searchGeneration = 0;
     this.cancelSearch();
@@ -843,7 +1398,7 @@ export class GitKeizuView {
       if (generation <= this.searchGeneration) return;
       this.cancelSearch();
       this.searchGeneration = generation;
-      if (!validSearchStart(msg)) {
+      if (!validSearchStart(msg) || !this.allowsWorktreeStarts(msg.repo, msg.extraStarts)) {
         this.sendMessage({
           command: "historySearchBatch",
           ...key,
@@ -906,19 +1461,11 @@ export class GitKeizuView {
     });
   }
 
-  private async selectRepoFromUri(rootUri: vscode.Uri, repoManager: RepoManager) {
-    const repoPath = getPathFromUri(rootUri);
-    const repos = repoManager.getRepos();
-    if (!(repoPath in repos)) {
-      await repoManager.registerRepoFromUri(rootUri);
-    }
-    this.sendMessage({ command: "selectRepo", repo: repoPath });
-  }
-
   public dispose() {
+    GitKeizuView.revokeLaunch();
     this.invalidateSearchView();
     GitKeizuView.currentPanel = undefined;
-    GitKeizuView.panelCloseCount += 1;
+    GitKeizuView.invalidateOpenQueue();
     this.panel.dispose();
     this.avatarManager.deregisterView();
     this.repoFileWatcher.stop();
@@ -959,7 +1506,8 @@ export class GitKeizuView {
       this.reposChangedWhileHidden = false;
       this.respondLoadRepos(this.repoManager.getRepos());
     }
-    this.sendMessage({ command: "refresh" });
+    if (!this.deliverLaunch(true))
+      this.sendMessage({ command: "refresh", ...(this.historyReady ? { resume: true } : {}) });
   }
 
   private async getHtmlForWebview(viewId: string) {
@@ -995,6 +1543,7 @@ export class GitKeizuView {
       showRecentActions: config.showRecentActions(),
       worktreePath: currentWorktreePathViewState()
     };
+    if (this.viewId === viewId) this.historyLoadIncrement = viewState.loadMoreCommits;
 
     let body,
       numRepos = Object.keys(viewState.repos).length,

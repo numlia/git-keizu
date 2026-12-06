@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { isSafeRemoteName, isValidRefName } from "../../src/refValidation";
+import { isSafeGitRefArgument, isSafeRemoteName, isValidRefName } from "../../src/refValidation";
+
+// Case: TC-020
+it("validates Git ref arguments with ASCII whitespace rules", () => {
+  for (const name of ["release\u30002026", "release\u00a0", "refs/heads/\u2003release"]) {
+    expect(isSafeGitRefArgument(name)).toBe(true);
+    expect(isValidRefName(name)).toBe(false);
+  }
+  for (const name of ["release ", "release\t2026", "x.lock/release", "-option", "a..b"]) {
+    expect(isSafeGitRefArgument(name)).toBe(false);
+  }
+});
 
 // S1: isValidRefName() / isSafeRemoteName() 純粋検証
 // @see docs/testing/perspectives/src/refValidation-test.md

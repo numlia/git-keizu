@@ -6,19 +6,13 @@ import {
   DateType,
   DialogDefaults,
   GraphStyle,
+  normalizeCommitLoadCount,
   TabIconColourTheme
 } from "./types";
 import { DEFAULT_WORKTREE_PATH_TEMPLATE } from "./worktreePath";
 
 const KEYBINDING_PATTERN = /^CTRL\/CMD \+ [A-Z]$/;
 const UNASSIGNED = "UNASSIGNED";
-
-export const MIN_COMMIT_LOAD_COUNT = 1;
-
-export function normalizeCommitLoadCount(value: number, defaultValue: number): number {
-  const count = Number.isFinite(value) ? value : defaultValue;
-  return Math.max(MIN_COMMIT_LOAD_COUNT, count);
-}
 
 // Must match the default of git-keizu.graphColours in package.json (same values, same order)
 const DEFAULT_GRAPH_COLOURS: readonly string[] = [

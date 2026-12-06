@@ -3129,7 +3129,7 @@ describe("getAuthors", () => {
     // Then: author names are requested in the encoding used by the extension.
     expect(spawnMock).toHaveBeenCalledWith(
       "git",
-      ["shortlog", "--encoding=UTF-8", "-s", "HEAD"],
+      ["shortlog", "--encoding=UTF-8", "-s", "HEAD", "--"],
       SPAWN_OPTS
     );
   });
@@ -3769,7 +3769,7 @@ describe("getGitLog() commit ordering parameter (S21)", () => {
 // @see docs/testing/perspectives/src/dataSource-test/02-branch-worktree-03.md
 describe("getWorktrees collection and pinned detached commits (S47)", () => {
   const NO_WALK_SORTED = "--no-walk=sorted";
-  const WORKTREE_LIST_ARGS = ["worktree", "list", "--porcelain"];
+  const WORKTREE_LIST_ARGS = ["worktree", "list", "--porcelain", "-z"];
   const GIT_LOG_FORMAT = `%H${SEP}%P${SEP}%an${SEP}%ae${SEP}%at${SEP}%s`;
   const HASH_A = "aaa1111";
   const HASH_B = "bbb2222";
@@ -3789,8 +3789,9 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     "worktree /home/user/wt8",
     `HEAD ${HASH_D}`,
     "detached",
+    "",
     ""
-  ].join("\n");
+  ].join("\0");
   const BRANCH_AND_DETACHED_COLLECTION = {
     branches: { main: { path: "/home/user/project", isMain: true } },
     detached: [{ path: "/home/user/wt8", isMain: false, head: HASH_D }]
@@ -3799,13 +3800,16 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     "worktree /home/user/project",
     `HEAD ${HASH_A}`,
     "branch refs/heads/main",
+    "",
     ""
-  ].join("\n");
+  ].join("\0");
 
   function detachedPorcelain(entries: { path: string; head: string }[]): string {
     return entries
-      .map((entry) => [`worktree ${entry.path}`, `HEAD ${entry.head}`, "detached", ""].join("\n"))
-      .join("\n");
+      .map((entry) =>
+        [`worktree ${entry.path}`, `HEAD ${entry.head}`, "detached", "", ""].join("\0")
+      )
+      .join("");
   }
 
   function makeLogOutput(...lines: string[]): string {
@@ -3954,9 +3958,11 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     expect(pinnedArgs).toEqual([
       "log",
       NO_WALK_SORTED,
+      "--no-show-signature",
       "--encoding=UTF-8",
       `--format=${GIT_LOG_FORMAT}`,
-      HASH_D
+      HASH_D,
+      "--"
     ]);
   });
 
@@ -3981,10 +3987,12 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     expect(pinnedCalls[0]).toEqual([
       "log",
       NO_WALK_SORTED,
+      "--no-show-signature",
       "--encoding=UTF-8",
       `--format=${GIT_LOG_FORMAT}`,
       HASH_C,
-      HASH_D
+      HASH_D,
+      "--"
     ]);
     expect(pinnedCalls[0]).not.toContain("--max-count=11");
     expect(pinnedCalls[0]).not.toContain("--date-order");
@@ -4281,7 +4289,7 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     // Case: TC-311
     // Given: the only detached entry is the main worktree
     const spawn = setupDetachedSpawn({
-      porcelain: ["worktree /home/user/project", `HEAD ${HASH_D}`, "detached", ""].join("\n"),
+      porcelain: ["worktree /home/user/project", `HEAD ${HASH_D}`, "detached", "", ""].join("\0"),
       logOutput: makeLogOutput(makeCommitLine(HASH_A, HASH_B, "A", "a@t.com", 3, "a")),
       pinnedOutput: makeLogOutput(makeCommitLine(HASH_D, "", "D", "d@t.com", 1, "d"))
     });
@@ -6180,9 +6188,9 @@ describe("getFileHistory spawn orchestration (S49)", () => {
     // When: the history is requested
     const result = await ds.getFileHistory(REPO, ANCHOR, CUR);
 
-    // Then: the fourth spawn (after the continuation) is rev-list --parents <anchor> with no ^
+    // Then: the fourth spawn requests only the anchor, with no excluded revisions.
     expect(spawnMock).toHaveBeenCalledTimes(4);
-    expect(spawnArgs(3)).toEqual(["rev-list", "--parents", ANCHOR]);
+    expect(spawnArgs(3)).toEqual(["rev-list", "--parents", ANCHOR, "--"]);
     expect(result).toHaveLength(3);
   });
 

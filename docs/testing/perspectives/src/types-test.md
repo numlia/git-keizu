@@ -486,3 +486,22 @@ Checks the real `src/types.ts` with the helper from implementation plan §3.9. A
 - Exception: excluded(only runs the compiler)
 - External: excluded(only runs the compiler)
 - Boundary: TC-123
+
+## S11: Eligibility of displayed worktree history rows
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `isWorktreeHistoryMatch(row: GitCommitNode, hashes: ReadonlySet<string>): boolean`
+> Target Path: `src/types.ts` (Eligibility of displayed worktree history rows)
+> Test File: `tests/src/types.test.ts`
+
+Use the same full-hash membership set for each constructed graph row.
+
+| Case ID | Input / Precondition                                                              | Perspective                       | Expected Result                                                         | Test method                                            |
+| ------- | --------------------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------ |
+| TC-127  | Mark a member hash as a stash on an ordinary branch or pinned row.                | Validation - stash classification | The predicate returns false for each stash-marked row.                  | `excludes stash-marked rows even at branches and pins` |
+| TC-128  | Pass the synthetic uncommitted row with its own identifier in the set.            | Validation - uncommitted row      | The predicate returns false.                                            | `excludes the uncommitted row even on membership`      |
+| TC-129  | Pass ordinary and detached pinned real commits whose full hashes are members.     | Normal - real row                 | The predicate returns true for both.                                    | `accepts ordinary and pinned members`                  |
+| TC-130  | Pass a real row whose full hash is absent, including a shared abbreviated prefix. | Boundary - exact membership       | The predicate returns false for both the nonmember and prefix-only set. | `requires exact full hash membership`                  |

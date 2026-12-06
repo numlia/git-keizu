@@ -26,6 +26,8 @@ export interface GitCommitNode {
   message: string;
   refs: GitRef[];
   stash: GitCommitStash | null;
+  /** The row is a stash or its membership could not be determined. */
+  fileHistoryIneligible?: true;
 }
 
 export interface GitCommit {
@@ -414,6 +416,88 @@ export interface ResponseFetchAvatar {
 
 export type FileHistoryChangeType = "A" | "M" | "D" | "R";
 
+export interface WorktreeFile {
+  repo: string;
+  originHash: string;
+  filePath: string;
+  branchRef: string | null;
+}
+
+export function isWorktreeHistoryMatch(row: GitCommitNode, hashes: ReadonlySet<string>): boolean {
+  return (
+    row.hash !== UNCOMMITTED_CHANGES_HASH &&
+    row.stash === null &&
+    !row.fileHistoryIneligible &&
+    hashes.has(row.hash)
+  );
+}
+
+export type FileResolution =
+  | { kind: "ok"; file: WorktreeFile }
+  | { kind: "absent"; filePath: string }
+  | { kind: "ineligible" | "unborn" | "unsupported" | "changed" | "error" };
+
+export interface EntryKey {
+  invocationId: string;
+  viewId: string;
+  repo: string;
+  originHash: string;
+}
+
+export function sameEntryKey(a: EntryKey, b: EntryKey): boolean {
+  return (
+    a.viewId === b.viewId &&
+    a.invocationId === b.invocationId &&
+    a.repo === b.repo &&
+    a.originHash === b.originHash
+  );
+}
+
+export type WorktreeHistoryRequest =
+  | { command: "fileHistoryViewReady"; viewId: string }
+  | ({ command: "worktreeHistoryApplied" } & EntryKey)
+  | ({ command: "probeWorktreeHistory"; serial: number; input: ProbeInput } & EntryKey)
+  | ({ command: "applyWorktreeHistory"; serial: number; proofId: string; depth: number } & EntryKey)
+  | ({
+      command: "finishWorktreeHistory";
+      outcome: "selected" | "cancelled";
+      loaded?: true;
+    } & EntryKey)
+  | {
+      command: "worktreeHistoryViewAction";
+      viewId: string;
+      invocationId: string;
+      action: "interrupt" | "leave";
+    };
+
+export type WorktreeHistoryEvent =
+  | { command: "armWorktreeHistory"; viewId: string; invocationId: string }
+  | ({
+      command: "beginWorktreeHistory";
+      file: WorktreeFile;
+      refresh?: true;
+      focusGraph?: true;
+    } & EntryKey)
+  | ({ command: "worktreeHistoryFocusLost" } & EntryKey)
+  | ({ command: "worktreeHistoryProbe"; serial: number; result: ProbeResult } & EntryKey)
+  | ({
+      command: "worktreeHistoryGraph";
+      serial: number;
+      proofId: string;
+      result:
+        | Exclude<FileGraphResult, { kind: "ready" }>
+        | {
+            kind: "ready";
+            load: ResponseLoadCommits;
+            branches: Pick<ResponseLoadBranches, "branches" | "head">;
+          };
+    } & EntryKey)
+  | ({
+      command: "worktreeHistoryEntries";
+      entries: FileHistoryEntry[] | null;
+    } & EntryKey)
+  | ({ command: "revokeWorktreeHistory" } & EntryKey);
+
 export interface FileHistoryEntry {
   hash: string;
   parentHashes: string[];
@@ -425,18 +509,14 @@ export interface FileHistoryEntry {
 }
 
 export interface RequestFileHistory {
+  viewId: string;
   command: "fileHistory";
   repo: string;
   requestId: number;
   anchorHash: string;
   filePath: string;
 }
-export interface ResponseFileHistory {
-  command: "fileHistory";
-  repo: string;
-  requestId: number;
-  anchorHash: string;
-  filePath: string;
+export interface ResponseFileHistory extends RequestFileHistory {
   entries: FileHistoryEntry[] | null;
 }
 
@@ -455,12 +535,15 @@ export interface ResponseLoadBranchCleanup {
 
 export interface RequestLoadBranches {
   command: "loadBranches";
+  viewId: string;
+  selectionGeneration: number;
   requestId: string;
   repo: string;
   showRemoteBranches: boolean;
   hard: boolean;
 }
 export interface ResponseLoadBranches {
+  error?: true;
   command: "loadBranches";
   requestId: string;
   branches: string[];
@@ -475,6 +558,8 @@ export interface RequestLoadCommits {
   pageToken?: number;
   repo: string;
   branches: string[];
+  extraStarts?: string[];
+  worktreeOwner?: EntryKey;
   maxCommits: number;
   showRemoteBranches: boolean;
   hard: boolean;
@@ -486,6 +571,50 @@ export type SearchHistoryInfo =
   | { kind: "verified"; snapshot: string; hashes: string[]; requestedCount: number }
   | { kind: "historyChanged" }
   | { kind: "unavailable" };
+
+export type FileGraphQuery = Pick<
+  RequestLoadCommits,
+  "repo" | "branches" | "authors" | "showRemoteBranches" | "commitOrdering"
+> & { extraStarts: string[] };
+
+export const MIN_COMMIT_LOAD_COUNT = 1;
+// Git stores --max-count in a signed 32-bit integer. Reserve one row for lookahead.
+export const MAX_COMMIT_LOAD_COUNT = 2_147_483_646;
+
+export function normalizeCommitLoadCount(value: number, defaultValue: number): number {
+  const count = Number.isFinite(value) ? value : defaultValue;
+  return Math.min(MAX_COMMIT_LOAD_COUNT, Math.max(MIN_COMMIT_LOAD_COUNT, Math.floor(count)));
+}
+
+export function projectHistoryDepth(
+  depth: number,
+  position: number | null,
+  increment: number
+): number {
+  return normalizeCommitLoadCount(
+    position === null ? depth : Math.max(depth, position + increment),
+    depth
+  );
+}
+
+export type FileRowEvidence =
+  | { kind: "verified"; snapshot: string }
+  | { kind: "changed" | "unavailable" };
+
+export interface ProbeInput {
+  query: FileGraphQuery;
+  depth: number;
+  prefix: Extract<SearchHistoryInfo, { kind: "verified" }> | null;
+  appliedRows: FileRowEvidence | null;
+}
+
+export type ProbeResult =
+  | { kind: "found"; proofId: string; query: FileGraphQuery; hash: string; position: number | null }
+  | { kind: "end" | "changed" | "error" | "cancelled" };
+
+export type FileGraphResult =
+  | { kind: "ready"; load: ResponseLoadCommits }
+  | { kind: "changed" | "error" | "cancelled" };
 
 export interface SearchOwner {
   viewId: string;
@@ -500,6 +629,7 @@ export interface SearchRequestKey extends SearchOwner {
 export interface RequestStartHistorySearch extends SearchRequestKey {
   command: "startHistorySearch";
   branches: string[];
+  extraStarts?: string[];
   authors: string[];
   showRemoteBranches: boolean;
   commitOrdering: CommitOrdering;
@@ -542,10 +672,15 @@ export type ResponseHistorySearchBatch = SearchRequestKey & {
 export const HISTORY_SEARCH_BATCH_SIZE = 26_000;
 
 export interface ResponseLoadCommits {
+  logIncomplete?: true;
+  /** Whether the displayed window includes all supplemental worktree and stash rows. */
+  supplementalRowsComplete?: boolean;
+  workingTreeStatusUnavailable?: true;
   command: "loadCommits";
   requestId?: string;
   pageToken?: number;
   history?: SearchHistoryInfo;
+  fileRowEvidence?: FileRowEvidence;
   commits: GitCommitNode[];
   head: string | null;
   moreCommitsAvailable: boolean;
@@ -560,6 +695,7 @@ export interface ResponseAppendCommits {
   repo: string;
   from: number;
   baseCount: number;
+  fileRowEvidence?: FileRowEvidence;
   commits: GitCommitNode[];
   moreCommitsAvailable: boolean;
   pageToken?: number;
@@ -613,6 +749,7 @@ export interface ResponsePushTag {
 
 export interface ResponseRefresh {
   command: "refresh";
+  resume?: true;
 }
 
 export interface ResponseSelectRepo {
@@ -896,6 +1033,7 @@ export interface ResponseCleanUntrackedFiles {
 }
 
 export type RequestMessage =
+  | WorktreeHistoryRequest
   | RequestStartHistorySearch
   | RequestNextHistorySearch
   | RequestCancelHistorySearch
@@ -944,6 +1082,7 @@ export type RequestMessage =
   | RequestViewDiff;
 
 export type ResponseMessage =
+  | WorktreeHistoryEvent
   | ResponseHistorySearchBatch
   | ResponseHistorySearchValidation
   | ResponseAddTag

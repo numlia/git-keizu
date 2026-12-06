@@ -16,7 +16,7 @@ import { HISTORY_SEARCH_BATCH_SIZE, UNCOMMITTED_CHANGES_HASH } from "../../src/t
 import { getCommitDate } from "../../web/dates";
 import { captureFocusOrigin, moveFocusPast } from "../../web/keyboardNavigation";
 import { vscode } from "../../web/utils";
-import { dispatchHostMessage as dispatch } from "./setup";
+import { dispatchHostMessage as dispatch, mountTestGraphDocument } from "./setup";
 
 /*
  * Keyboard integration of web/main.ts with the real Dropdown, context menu, dialogs, FindWidget,
@@ -468,6 +468,7 @@ function requestFileHistory(entries: string[] | null): void {
   expect(posts().length - before).toBe(1);
   if (entries === null) return;
   dispatch({
+    ...request,
     command: "fileHistory",
     repo: REPO,
     requestId: request!.requestId,
@@ -533,51 +534,7 @@ const clientHeightGetter = Object.getOwnPropertyDescriptor(Element.prototype, "c
 const resizeNotifications = new WeakMap<Element, () => void>();
 
 async function bootGraph(options: Partial<GitKeizuViewState> = {}, locale: "en" | "ja" = "en") {
-  document.body.innerHTML = [
-    '<div id="controls">',
-    '<span id="repoControl"><div id="repoSelect" class="dropdown"></div></span>',
-    '<div id="branchSelect" class="dropdown"></div>',
-    '<div id="authorSelect" class="dropdown"></div>',
-    '<input type="checkbox" id="showRemoteBranchesCheckbox" value="1" checked>',
-    '<button id="branchCleanupBtn" type="button"></button><button id="searchBtn" type="button"></button>',
-    '<button id="fetchBtn" type="button"></button><button id="currentBtn" type="button"></button>',
-    '<button id="refreshBtn" type="button"></button>',
-    "</div>",
-    '<div id="branchCleanupPanel" hidden></div>',
-    '<div id="statusNotice" role="status" aria-live="polite"></div>',
-    '<div id="scrollContainer"><div id="scrollShadow"></div>',
-    '<div id="content"><div id="commitGraph"></div><div id="commitTable"></div></div>',
-    '<div id="footer"></div></div>',
-    '<ul id="contextMenu"></ul><div id="dialogBacking"></div><div id="dialog"></div>'
-  ].join("");
-  (globalThis as Record<string, unknown>).viewState = {
-    viewId: "keyboard-test-view",
-    repos: {
-      [REPO]: { columnWidths: null, recentActions: [] },
-      [OTHER_REPO]: { columnWidths: null, recentActions: [] }
-    },
-    lastActiveRepo: REPO,
-    dateFormat: "Date & Time",
-    fetchAvatars: false,
-    graphColours: ["#0085d9", "#d9534f"],
-    graphStyle: "rounded",
-    initialLoadCommits: 300,
-    keybindings: { find: "f", refresh: "r", scrollToHead: "h", scrollToStash: "s" },
-    loadMoreCommits: 100,
-    loadMoreCommitsAutomatically: false,
-    showCurrentBranchByDefault: false,
-    showRecentActions: true,
-    commitOrdering: "date",
-    mute: { mergeCommits: false, commitsNotAncestorsOfHead: false },
-    dialogDefaults: {
-      merge: { noFastForward: true, squashCommits: false, noCommit: false },
-      cherryPick: { recordOrigin: false, noCommit: false },
-      stashUncommittedChanges: { includeUntracked: false },
-      createWorktree: { openTerminal: true },
-      removeWorktree: { deleteBranch: true }
-    },
-    ...options
-  };
+  mountTestGraphDocument("keyboard-test-view", REPO, OTHER_REPO, options);
   globalThis.webviewLocale = locale;
   globalThis.webviewMessages =
     locale === "en"
@@ -851,6 +808,71 @@ describe("full history search on the displayed graph", () => {
       expect(control("findStart").disabled).toBe(
         ["unavailable", "legacy", "reported"].includes(change)
       );
+    }
+  );
+
+  // Case: TC-864
+  it("applies readable replacement rows when the search snapshot is unavailable", () => {
+    request();
+    respond([node("A", [], { message: "needle" })], info(["A"]));
+    find("needle");
+    expect(control("findPosition").textContent).toBe("1 of 1");
+    request();
+    respond([node("B", [])], { kind: "unavailable" });
+    expect(row("B")).not.toBeNull();
+    expect(control("findPosition").textContent).toBe("No Results");
+    expect(control("findStart").disabled).toBe(true);
+  });
+
+  // Case: TC-813
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false]
+  ])(
+    "keeps loaded matches after a failed log, Find already open %s, toolbar refresh %s",
+    (opened, toolbar) => {
+      const commits = [node("A", [], { message: "needle" }), node("B", [])];
+      request();
+      respond(commits, info(["A", "B"]));
+      if (opened) {
+        find("needle");
+        control("findStart").click();
+        hit(false);
+      }
+      const oldOwner = posts("startHistorySearch").at(-1);
+      const loaded = row("A");
+      if (toolbar) {
+        control("refreshBtn").click();
+        expect(control("loadingHeader")).not.toBeNull();
+        loadBranches(true);
+      } else request();
+      const refresh = posts("loadCommits").at(-1)!;
+      dispatch({
+        ...refresh,
+        commits: [],
+        head: null,
+        moreCommitsAvailable: false,
+        logIncomplete: true,
+        history: { kind: "unavailable" }
+      });
+      if (!opened) find("needle");
+      if (toolbar) expect(row("A").textContent).toContain("needle");
+      else expect(row("A")).toBe(loaded);
+      expect(control("findPosition").textContent).toBe("1 of 1");
+      if (opened)
+        expect(control("findStatus").textContent).toBe(ENGLISH_MESSAGES["find.unavailable"]);
+      expect(control("findStart").disabled).toBe(true);
+      control("findStart").click();
+      expect(posts("startHistorySearch")).toHaveLength(opened ? 1 : 0);
+      if (oldOwner)
+        expect(posts("cancelHistorySearch").at(-1)).toMatchObject({
+          generation: oldOwner.generation
+        });
+      request();
+      respond(commits, info(["A", "B"]));
+      expect(control("findStart").disabled).toBe(false);
     }
   );
 
@@ -4919,6 +4941,17 @@ describe("full history navigation and return on the displayed graph", () => {
   });
 
   // Case: TC-826
+  it("reports an unreadable depth load and keeps the previous graph when navigating to an unread match", () => {
+    start();
+    batch([target], 400);
+    next();
+    reply([], [], { logIncomplete: true, history: { kind: "unavailable" } });
+    expect(button("findStatus").textContent).toBe(ENGLISH_MESSAGES["find.unavailable"]);
+    expect(row(origin.hash)).not.toBeNull();
+    expect(button("findStart").disabled).toBe(true);
+  });
+
+  // Case: TC-826
   it.each(["historyChanged", "unavailable", "targetMissing"] as const)(
     "reports %s before trying to select a missing target (TC-826)",
     (reason) => {
@@ -5010,4 +5043,88 @@ describe("full history navigation and return on the displayed graph", () => {
       expect(button("findReturn").hidden).toBe(true);
     }
   );
+});
+
+// @see docs/testing/perspectives/web/main-test/10-file-history-02.md
+describe("worktree history keyboard navigation", () => {
+  // Case: TC-840
+  it("opens historical details on the first arrow after entry", async () => {
+    vi.resetModules();
+    vi.mocked(acquireVsCodeApi).mockReturnValue(vscode);
+    await bootGraph();
+    const request = posts("loadCommits").at(-1)!;
+    const rows = standardCommits();
+    dispatch({
+      command: "loadCommits",
+      requestId: request.requestId,
+      hard: true,
+      commits: rows,
+      head: "M",
+      moreCommitsAvailable: true,
+      history: {
+        kind: "verified",
+        snapshot: "refs",
+        hashes: rows.map((r) => r.hash),
+        requestedCount: 300
+      },
+      fileRowEvidence: { kind: "verified", snapshot: "rows" }
+    });
+    document.getElementById("commitTable")!.focus();
+    const key = {
+      viewId: viewState.viewId,
+      invocationId: "keyboard-file",
+      repo: REPO,
+      originHash: "unrelated"
+    };
+    dispatch({
+      command: "beginWorktreeHistory",
+      ...key,
+      file: {
+        repo: REPO,
+        originHash: key.originHash,
+        filePath: FILE_PATH,
+        branchRef: "refs/heads/main"
+      }
+    });
+    expect(posts("worktreeHistoryApplied")).toHaveLength(1);
+    const make = (hash: string, historicalPath: string) => ({
+      hash,
+      parentHashes: [],
+      type: "R",
+      oldFilePath: "before.ts",
+      newFilePath: FILE_PATH,
+      historicalPath,
+      isMerge: false
+    });
+    dispatch({
+      command: "worktreeHistoryEntries",
+      ...key,
+      entries: [make("N", FILE_PATH), make("R", "before.ts")]
+    });
+    expect(document.activeElement).toBe(row("N"));
+    expect(details()).toBeNull();
+    press(row("N"), "ArrowDown");
+    expect(posts("commitDetails").at(-1)).toMatchObject({ commitHash: "R" });
+    respondDetails(
+      "R",
+      [],
+      [{ ...FILE_CHANGE, oldFilePath: "before.ts", newFilePath: "before.ts" }]
+    );
+    expect(detailsOwner()).toBe("R");
+    expect(details()!.querySelector(".gitFile.fileHistoryCurrent")?.textContent).toContain(
+      "before.ts"
+    );
+    const requestCount = posts("loadCommits").length;
+    press(row("R"), "ArrowDown");
+    expect(posts("loadCommits")).toHaveLength(requestCount);
+    press(row("R"), "ArrowUp");
+    expect(posts("commitDetails").at(-1)).toMatchObject({ commitHash: "N" });
+    respondDetails("N");
+    pressEscape();
+    releaseEscape(document);
+    expect(details()).toBeNull();
+    document.getElementById("fileHistoryNext")!.click();
+    expect(details()).toBeNull();
+    expect(row("R").classList.contains("fileHistoryCurrent")).toBe(true);
+  });
 });

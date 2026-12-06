@@ -2,12 +2,12 @@
 
 > Source: `src/dataSource.ts`
 > Storage Mode: sharded
-> Generated: 2026-11-23T00:00:00Z
+> Generated: 2026-12-05T12:56:46Z
 > Language: TypeScript
 > Test Framework: Vitest
-> Total Shards: 10
-> Total Sections: 50
-> Total Cases: 353
+> Total Shards: 11
+> Total Sections: 55
+> Total Cases: 386
 
 ## Shards
 
@@ -23,6 +23,7 @@
 | 05-git-path-01.md           | git-path           | 1        | 3     | 2026-07-19   |
 | 06-branch-cleanup-01.md     | branch-cleanup     | 1        | 14    | 2026-08-25   |
 | 07-file-history-01.md       | file-history       | 4        | 47    | 2026-10-28   |
+| 07-file-history-02.md       | file-history       | 5        | 33    | 2026-12-06   |
 
 ## Origin Coverage
 
@@ -49,6 +50,7 @@
 | Feature 055-07 (light-spec-plan)                                       | 07-file-history-01.md                                 |
 | Feature 061-02 (full history search)                                   | 01-history-diff-02.md                                 |
 | Feature 061-02 (large history browsing)                                | 01-history-diff-01.md                                 |
+| Feature 063-01 (worktree file history)                                 | 07-file-history-02.md                                 |
 | test-plan (既存テスト)                                                 | 01-history-diff-01.md                                 |
 | フェーズ1 修正 H2 (rename-tracking-repair)                             | 02-branch-worktree-01.md                              |
 | フェーズ1 修正 M2 (spawn-buffer-concat)                                | 01-history-diff-01.md                                 |

@@ -95,12 +95,44 @@
         }
       },
       {
+        "command": "git-keizu.showFileHistory",
+        "title": "%command.showFileHistory.title%"
+      },
+      {
+        "command": "git-keizu.showFileHistoryFromExplorer",
+        "title": "%command.showFileHistory.title%"
+      },
+      {
         "category": "%command.category%",
         "command": "git-keizu.clearAvatarCache",
         "title": "%command.clearAvatarCache.title%"
       }
     ],
     "menus": {
+      "editor/context": [
+        {
+          "command": "git-keizu.showFileHistory",
+          "when": "resourceScheme == file || resourceScheme == vscode-remote",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "git-keizu.showFileHistoryFromExplorer",
+          "when": "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "git-keizu.showFileHistory",
+          "when": "false"
+        },
+        {
+          "command": "git-keizu.showFileHistoryFromExplorer",
+          "when": "false"
+        }
+      ],
       "scm/title": [
         {
           "command": "git-keizu.view",
@@ -187,15 +219,17 @@
           "description": "%config.graphStyle.description%"
         },
         "git-keizu.initialLoadCommits": {
-          "type": "number",
+          "type": "integer",
           "default": 300,
           "minimum": 1,
+          "maximum": 2147483646,
           "description": "%config.initialLoadCommits.description%"
         },
         "git-keizu.loadMoreCommits": {
-          "type": "number",
+          "type": "integer",
           "default": 100,
           "minimum": 1,
+          "maximum": 2147483646,
           "description": "%config.loadMoreCommits.description%"
         },
         "git-keizu.maxDepthOfRepoSearch": {

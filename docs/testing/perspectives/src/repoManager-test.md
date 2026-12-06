@@ -15,11 +15,11 @@
 **Signature**: `registerRepoFromUri(uri: vscode.Uri): Promise<void>`
 **Target path**: `src/repoManager.ts:184-193`
 
-| Case ID | Input / Precondition                                       | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                           | Notes                           |
-| ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------- |
-| TC-001  | The URI points to an already registered repository         | Normal - existing                                                          | addRepo is not called; the existing state is kept         | Prevents duplicate registration |
-| TC-002  | The URI points to an unregistered valid Git repository     | Normal - new repo                                                          | addRepo is called and the view is notified via sendRepos  | New registration flow           |
-| TC-003  | The URI points to a directory that is not a Git repository | Validation - non-git                                                       | isGitRepository returns false and registration is skipped | Up-front validation             |
+| Case ID | Input / Precondition                                       | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                  | Notes                           |
+| ------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| TC-001  | The URI points to an already registered repository         | Normal - existing                                                          | addRepo is not called; the existing state is kept                                                                | Prevents duplicate registration |
+| TC-002  | The URI points to an unregistered valid Git repository     | Normal - new repo                                                          | Registration notifies the view once. Cancellation reaches the Git check and skips registration and notification. | New registration flow           |
+| TC-003  | The URI points to a directory that is not a Git repository | Validation - non-git                                                       | isGitRepository returns false and registration is skipped                                                        | Up-front validation             |
 
 ## S2: constructor (workspace folder change handler)
 
@@ -153,12 +153,12 @@
 **Signature**: `checkReposExist(): Promise<boolean>`
 **Target path**: `src/repoManager.ts:164-175`
 
-| Case ID | Input / Precondition                                 | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                               | Notes                     |
-| ------- | ---------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------- |
-| TC-035  | 3 entries in repos, isGitRepository true for all     | Normal - standard                                                          | Nothing removed, sendRepos not called, returns false                          | L168 false branch for all |
-| TC-036  | 3 entries in repos, isGitRepository false for only 1 | Normal - standard                                                          | That 1 entry is removed by removeRepo, sendRepos is called once, returns true | L168-173                  |
-| TC-037  | 3 entries in repos, isGitRepository false for all    | Validation - rejected precondition                                         | All 3 removed, sendRepos is called once, returns true                         | No repository exists      |
-| TC-038  | repos is empty                                       | Boundary - empty                                                           | Nothing removed, sendRepos not called, returns false                          | The loop does not run     |
+| Case ID | Input / Precondition                                                                             | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                           | Notes                     |
+| ------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------- |
+| TC-035  | 3 entries in repos, isGitRepository true for all                                                 | Normal - standard                                                          | Nothing removed, sendRepos not called, returns false                                      | L168 false branch for all |
+| TC-036  | Three registered repositories. Git confirms one, reports one missing and cannot check the third. | Normal - standard                                                          | Remove the confirmed missing repository, retain both others, notify once and return true. | L168-173                  |
+| TC-037  | 3 entries in repos, isGitRepository false for all                                                | Validation - rejected precondition                                         | All 3 removed, sendRepos is called once, returns true                                     | No repository exists      |
+| TC-038  | repos is empty                                                                                   | Boundary - empty                                                           | Nothing removed, sendRepos not called, returns false                                      | The loop does not run     |
 
 ## S10: removeReposNotInWorkspace
 
@@ -404,3 +404,18 @@ A fix that makes starting a watcher idempotent ("do nothing if an entry for the 
 Numeric and empty boundaries (0 / minimum / maximum / +/-1 / empty / NULL) are out of scope because this section covers the contract of whether a Map entry exists and has no numeric boundary (the meaningful boundaries "unregistered" and "duplicate" are covered by TC-110/TC-111).
 
 **Failure/normal ratio (smoke detector)**: 1 normal case (TC-112), 3 failure cases (TC-110, TC-111, TC-113), ratio 3.0.
+
+## S21: Register a repository from a file history invocation
+
+> Origin: Feature 063-01 (worktree file history)
+> Added: 2026-12-05
+> Status: active
+> Supersedes: -
+> Signature: `RepoManager.registerRepoFromUri(uri, signal?)`
+> Target Path: `src/repoManager.ts`
+> Test File: `tests/src/gitGraphView.test.ts`
+
+| Case ID | Input / Precondition                                                                                                                                           | Perspective                         | Expected Result                                                                                                                              | Test method                                                                  |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| TC-114  | Git confirms A is a repository after a newer or invalid file history invocation cancels A.                                                                     | Validation - cancelled registration | A's root never reaches the registered or persisted repository list. Only a successful current registration notifies the view and status bar. | `discards a superseded registration before publishing repository state`      |
+| TC-115  | An ordinary URI registration is waiting for Git. A file history invocation registers the same root, then its state changes before the first Git check returns. | Boundary - concurrent same root     | The late completion preserves the newer repository state. There is exactly one new-repository notification.                                  | `preserves same-root registration state when an earlier check finishes last` |

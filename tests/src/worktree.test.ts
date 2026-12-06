@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // src/worktree.ts reaches the vscode module transitively through src/utils.ts.
 vi.mock("vscode", () => ({}));
 
-import { parseWorktreeList } from "../../src/worktree";
+import { parseCheckedWorktreeList, parseWorktreeList } from "../../src/worktree";
 
 // S2: parseWorktreeList() porcelain レコードの branch / detached / bare 分類
 // @see docs/testing/perspectives/src/worktree-test.md
@@ -321,5 +321,61 @@ describe("parseWorktreeList", () => {
     // Then: only the two valid records are counted
     expect(Object.keys(result.branches)).toEqual(["main"]);
     expect(result.detached).toHaveLength(1);
+  });
+});
+
+// @see docs/testing/perspectives/src/worktree-test.md
+describe("checked worktree porcelain", () => {
+  const hash = "a".repeat(40);
+  const attached = `worktree /main\nHEAD ${hash}\nbranch refs/heads/main\n\n`;
+  const main = { main: { path: "/main", isMain: true } };
+  // Case: TC-032
+  it("preserves trailing Unicode whitespace in a branch field", () => {
+    const branch = "release\u30002026\u3000";
+    const record = `worktree /linked\nHEAD ${hash}\nbranch refs/heads/${branch}\n\n`;
+    expect(parseCheckedWorktreeList(`${attached}${record}`)).toEqual({
+      complete: true,
+      worktrees: {
+        branches: { ...main, [branch]: { path: "/linked", isMain: false } },
+        detached: []
+      }
+    });
+    expect(parseCheckedWorktreeList(record.replace(branch, "release ")).complete).toBe(false);
+  });
+  // Case: TC-029
+  it("recognizes a complete listing without detached tips", () => {
+    expect(parseCheckedWorktreeList(`${attached}worktree /bare\nbare\n\n`)).toEqual({
+      complete: true,
+      worktrees: { branches: main, detached: [] }
+    });
+  });
+  // Case: TC-030
+  it("retains every complete detached worktree identity", () => {
+    const detached = ["/a", "/b"].map((path, i) => ({
+      path,
+      head: String(i + 1).repeat(40),
+      isMain: false
+    }));
+    const records = detached.map(
+      ({ path, head }) => `worktree ${path}\nHEAD ${head}\ndetached\n\n`
+    );
+    expect(parseCheckedWorktreeList(`${attached}${records.join("")}`)).toEqual({
+      complete: true,
+      worktrees: { branches: main, detached }
+    });
+  });
+  // Case: TC-031
+  it("flags dropped malformed records without losing ordinary worktrees", () => {
+    for (const record of [
+      `worktree /d\nHEAD ${hash}\ndetached\n`,
+      "worktree /d\ndetached\n\n",
+      "worktree /d\nHEAD invalid\ndetached\n\n"
+    ]) {
+      expect(parseCheckedWorktreeList(`${attached}${record}`)).toMatchObject({
+        complete: false,
+        worktrees: { branches: main }
+      });
+      expect(parseWorktreeList(`${attached}${record}`).branches).toEqual(main);
+    }
   });
 });

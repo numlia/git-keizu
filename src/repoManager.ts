@@ -170,10 +170,12 @@ export class RepoManager {
   }
   public async checkReposExist(): Promise<boolean> {
     const repoPaths = Object.keys(this.repos);
-    const results = await evalPromises(repoPaths, 3, (p) => this.dataSource.isGitRepository(p));
+    const results = await evalPromises(repoPaths, 3, (p) =>
+      this.dataSource.isGitRepository(p, undefined, true)
+    );
     let changes = false;
     for (let i = 0; i < repoPaths.length; i++) {
-      if (!results[i]) {
+      if (results[i] === false) {
         this.removeRepo(repoPaths[i]);
         changes = true;
       }
@@ -189,13 +191,11 @@ export class RepoManager {
     this.extensionState.saveRepos(this.repos);
   }
 
-  public async registerRepoFromUri(uri: vscode.Uri): Promise<void> {
+  public async registerRepoFromUri(uri: vscode.Uri, signal?: AbortSignal): Promise<void> {
     const repoPath = getPathFromUri(uri);
-    if (repoPath in this.repos) {
-      return;
-    }
-    const isRepo = await this.dataSource.isGitRepository(repoPath);
-    if (isRepo) {
+    if (signal?.aborted || repoPath in this.repos) return;
+    const isRepo = await this.dataSource.isGitRepository(repoPath, signal);
+    if (isRepo && !signal?.aborted && !(repoPath in this.repos)) {
       this.addRepo(repoPath);
       this.sendRepos();
     }

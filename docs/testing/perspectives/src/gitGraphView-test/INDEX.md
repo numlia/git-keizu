@@ -2,12 +2,12 @@
 
 > Source: `src/gitGraphView.ts`
 > Storage Mode: sharded
-> Generated: 2026-11-28T01:45:36Z
+> Generated: 2026-12-05T12:56:46Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 11
-> Total Sections: 40
-> Total Cases: 196
+> Total Sections: 42
+> Total Cases: 211
 
 ## Shards
 
@@ -21,7 +21,7 @@
 | 03-worktree-actions-01.md            | worktree-actions            | 6        | 36    | 2026-10-27   |
 | 04-context-menu-recent-actions-01.md | context-menu-recent-actions | 2        | 3     | 2026-05-10   |
 | 05-branch-cleanup-01.md              | branch-cleanup              | 1        | 15    | 2026-08-25   |
-| 06-file-history-01.md                | file-history                | 1        | 12    | 2026-09-08   |
+| 06-file-history-01.md                | file-history                | 3        | 27    | 2026-12-05   |
 | 07-retain-context-01.md              | retain-context              | 1        | 8     | 2026-09-12   |
 | 08-keyboard-accessibility-01.md      | keyboard-accessibility      | 1        | 1     | 2026-10-07   |
 
@@ -58,6 +58,7 @@
 | Feature 061-05 (light-spec-plan)                                               | 08-keyboard-accessibility-01.md                     |
 | Feature 061-07 (saved working-tree comparisons)                                | 01-message-routing-02.md                            |
 | Feature 062-01 (PR #114 follow-up)                                             | 03-worktree-actions-01.md                           |
+| Feature 063-01 (worktree file history)                                         | 06-file-history-01.md                               |
 | test-plan (既存コード網羅)                                                     | 01-message-routing-01.md                            |
 | フェーズ2 修正 M5 (message-handler-try-finally-unmute)                         | 02-state-lifecycle-01.md                            |
 | フェーズ3 修正 L8 (avatar-storage-init-await)                                  | 02-state-lifecycle-01.md                            |
