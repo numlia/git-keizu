@@ -26,6 +26,10 @@ All scripts live in `scripts/` next to this file. Paths below are relative to th
   sandbox, Electron cannot connect to the X11/D-Bus sockets and VS Code fails to start. Running
   outside the sandbox needs the user's explicit approval; ask for it, do not route around it.
 - `node_modules` must exist (`pnpm install` is the user's call in this repository).
+- Check that `jq` is on PATH before starting. Both startup and cleanup use it to handle run metadata.
+- Use a trusted local machine. Other accounts sharing its loopback network can reach the debug port.
+- If you set `KEIZU_VERIFY_HOME`, use an absolute path so the demo worktrees stay beside the main
+  checkout. Quote the full `--prefix` path when copying the install command if it contains spaces.
 - `bash $V/setup.sh` prepares the cache under `.tmp/verify-git-keizu/cache/` (gitignored):
   - VS Code `1.149.0` for linux-x64, downloaded and extracted (~400 MB). Override the version with
     `KEIZU_VERIFY_VSCODE_VERSION` (for example `1.74.3`, the minimum engine), or point
@@ -48,6 +52,9 @@ export KEIZU_VERIFY_RUN=<id>     # copy the last line start.sh prints
 Options: `--run-id ID` (default `<timestamp>-<pid>`), `--repo PATH` (open an existing repository
 instead of the demo; anything you do will change it), `--port N` (default: a free port),
 `--locale en` (default; other locales need a language pack and are untested), `--no-build`.
+
+Choose a fresh ID for each run. Reusing one after cleanup also reuses its evidence folder.
+If you supply a port, choose an unused one: the readiness check connects to the listener on that port.
 
 start.sh is ready only when it prints `ready: run <id>, pid <pid>, CDP 127.0.0.1:<port>`. Behind that
 line, `keizu.mjs wait-ready` has seen the VS Code workbench **and** the `Git Keizu` status bar item,
@@ -79,16 +86,20 @@ node $V/keizu.mjs doctor
 It is read-only and exits 1 on any `FAIL`. It checks that:
 
 - the recorded pid still runs with this run's `--user-data-dir` (`process`);
-- the CDP port is held by that pid (`port`);
+- the CDP port is held by that pid when `ss` can identify its owner (`port`);
 - the window title names the demo repository (`window`);
 - the `Git Keizu` status bar item exists (`extension`);
-- `out/` is still the build loaded at start (`build-loaded`);
-- no `src/` or `web/` file is newer than `out/` (`build-fresh`);
+- the modification time of `out/extension.js`, in whole seconds, matches the startup record (`build-loaded`);
+- the newest TypeScript source under `src/` or `web/` is at or before that whole second (`build-fresh`);
 - whether HEAD moved since start (`head`, reported for information only).
 
 Run it whenever something looks off, and before trusting a result after editing code. Code changes
 need a new run, because the running VS Code keeps the build it loaded: `stop.sh`, then `start.sh`.
 Never drive an instance whose `process` check fails. It is not yours.
+
+The checks use the host bundle's timestamp for both source trees. After rebuilding either bundle
+independently, start a new run with the default full build. If a fresh build fails `build-fresh`
+after a same-second edit, restarting with the full build updates the timestamp.
 
 Several runs can live side by side (separate run ids, profiles and ports). Each command acts only
 on the run named by `KEIZU_VERIFY_RUN`.
@@ -133,7 +144,8 @@ ids are stable, while visible labels follow the UI language, which is English wi
 
 Everything goes to `.tmp/verify-git-keizu/evidence/<run-id>/` and survives `stop.sh`:
 
-- `actions.jsonl`: every keizu.mjs command with its arguments, result or error
+- `actions.jsonl`: readiness and drive commands with their arguments and result or error, including
+  connection failures after the run metadata has been read
 - `<name>.png` from `shot`, `<name>.aria.yaml` from `aria`
 - `instance.json` (build HEAD, VS Code path and version, port) and `vscode.log`, copied there by
   `stop.sh`
@@ -163,6 +175,8 @@ It signals only the process group that start.sh created, and only after checking
 still runs with this run's profile. It never matches processes by name. It then removes
 `runs/<id>/` (profile, demo repository, worktrees) and keeps `evidence/<id>/`. Run it after failed
 attempts too.
+
+From an interactive terminal, `rm` can ask for confirmation to remove read-only demo Git objects.
 
 The cache under `.tmp/verify-git-keizu/cache/` is kept for the next run. Delete it by hand only to
 reclaim disk space.

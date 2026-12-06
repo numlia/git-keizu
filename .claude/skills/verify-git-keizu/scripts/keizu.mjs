@@ -307,12 +307,11 @@ async function main() {
     return;
   }
 
-  const { browser, page } = await connect(
-    instance,
-    command === "wait-ready" ? timeout : DEFAULT_TIMEOUT_MS
-  );
-  let result;
+  let connection;
   try {
+    connection = await connect(instance, command === "wait-ready" ? timeout : DEFAULT_TIMEOUT_MS);
+    const { page } = connection;
+    let result;
     switch (command) {
       case "wait-ready": {
         await page.locator(".monaco-workbench").waitFor({ timeout });
@@ -439,7 +438,7 @@ async function main() {
     record(instance, { command, args, opts, ok: false, error: error.message.split("\n")[0] });
     throw error;
   } finally {
-    await browser.close();
+    await connection?.browser.close();
   }
 }
 

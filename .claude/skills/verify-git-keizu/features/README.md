@@ -39,7 +39,7 @@ Start, health check and clean-up are in [`../SKILL.md`](../SKILL.md).
   after, plus `aria` of the area that changed.
 - Prove repository side effects with Git on `$R`, saved into `$E` (for example
   `git -C "$R" branch --list > "$E/branches-after.txt"`).
-- `actions.jsonl` in `$E` records every keizu.mjs command. Mention the feature id and the entry point
+- `actions.jsonl` in `$E` records readiness checks and drive commands. Mention the feature id and the entry point
   you used for each piece of evidence.
 - If an entry point cannot be reached, report the commands you tried and the precondition that was
   missing.
