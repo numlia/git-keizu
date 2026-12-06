@@ -30,3 +30,6 @@ notes/*
 !/.claude/skills/release/
 !/.claude/skills/update-release-docs/
 !/.claude/skills/*/SKILL.md
+# The verification skill keeps its feature map and scripts next to SKILL.md.
+!/.claude/skills/verify-git-keizu/
+!/.claude/skills/verify-git-keizu/**

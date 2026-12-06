@@ -1,15 +1,16 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-06T13:17:21+09:00
-> Total sources: 62
-> Total physical files: 112
-> Total sections: 674
-> Total cases: 4040
+> Auto-generated: 2026-12-07T06:58:15+09:00
+> Total sources: 63
+> Total physical files: 113
+> Total sections: 675
+> Total cases: 4041
 
 ## Source File -> Perspectives (Forward Lookup)
 
 | Source File | Storage Mode | Perspectives Entry | Shards | Sections | Cases | Last Updated |
 |-------------|--------------|--------------------|--------|----------|-------|--------------|
+| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 1 | 1 | 2026-12-07 |
 | `Dependency automation operational contract` | single-file | `dependency-automation-test.md` | 1 | 1 | 25 | 2026-08-04 |
 | `l10n/bundle.l10n.ja.json` | single-file | `l10n/bundle.l10n.ja-test.md` | 1 | 1 | 3 | 2026-10-07 |
 | `l10n/bundle.l10n.json` | single-file | `l10n/bundle.l10n-test.md` | 1 | 1 | 3 | 2026-10-07 |
@@ -163,6 +164,7 @@
 | Feature 062-01 (PR #114 follow-up) | `src/config-test/INDEX.md`, `src/extension-test.md`, `src/gitGraphView-test/INDEX.md`, `src/worktreePath-test.md`, `web/branchCleanupPanel-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/refMenu-test/INDEX.md` |
 | Feature 063-01 (worktree file history) | `package.json-test.md`, `src/dataSource-test/INDEX.md`, `src/extension-test.md`, `src/fileHistory-test.md`, `src/gitGraphView-test/INDEX.md`, `src/refValidation-test.md`, `src/repoManager-test.md`, `src/types-test.md`, `src/worktree-test.md`, `web/fileHistory-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/worktreeHistorySession-test.md` |
 | K2 demo-repository-config (light-spec-plan) | `scripts/readme-media/make-demo-repo-test.md` |
+| PR #163 verification action log | `skills/verify-git-keizu/keizu-test.md` |
 | light-spec-plan notes/features/042/spec.md | `src/avatarManager-test.md` |
 | notes/features/044/memo-対応プラン.md | `web/dialogs-test.md` |
 | test-plan | `web/stashMenu-test.md` |
