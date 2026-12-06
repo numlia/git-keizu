@@ -295,6 +295,25 @@ beforeEach(async () => {
 });
 describe("file menu entry on the displayed graph", () => {
   // Case: TC-851
+  it("ends a cold repository load with a retryable error when Git cannot confirm the checkout", async () => {
+    await boot();
+    const request = last("loadBranches");
+    const reads = posts("loadCommits").length;
+    expect(elem("loadingHeader")).not.toBeNull();
+    dispatch({ ...request, branches: [], head: null, error: true, isRepo: false });
+    expect(last("loadRepos")).toMatchObject({ check: true });
+    dispatch({ command: "loadRepos", repos: state().gitRepos, lastActiveRepo: repo });
+    expect(elem("loadingHeader")).toBeNull();
+    expect(elem("statusNotice").textContent).toBe(messages["error.loadRepository"]);
+    expect(state().currentRepo).toBe(repo);
+    expect(posts("loadCommits")).toHaveLength(reads);
+    elem("refreshBtn").click();
+    restore();
+    expect(mountedHashes()).toEqual(ids(baseRows));
+    expect(elem("statusNotice").textContent).not.toBe(messages["error.loadRepository"]);
+  });
+
+  // Case: TC-851
   it("applies fresh ordinary commits when only the working-tree status is unavailable", () => {
     open("old");
     const rows = [row("new-tip"), ...baseRows];
@@ -306,6 +325,48 @@ describe("file menu entry on the displayed graph", () => {
     expect(mounted("new-tip")).not.toBeNull();
     expect(elem("statusNotice").textContent).not.toBe(messages["fileHistory.restoreStatusFailed"]);
   });
+
+  // Case: TC-857
+  it.each(["direct", "retry"])(
+    "opens Find on readable commits with unavailable status after a %s Exit",
+    (mode) => {
+      const key = begin();
+      walk(key, entries("base"));
+      if (mode === "retry") {
+        exit();
+        branches();
+        graph(baseRows, { workingTreeStatusUnavailable: true });
+      }
+      elem("searchBtn").click();
+      branches();
+      graph(baseRows, { workingTreeStatusUnavailable: true });
+      expect(document.activeElement).toBe(elem("findInput"));
+      typeInFind("old");
+      expect(mounted("old")).not.toBeNull();
+    }
+  );
+
+  // Case: TC-858
+  it.each(["historical", "worktree"])(
+    "refreshes committed rows in %s history when only status fails",
+    (mode) => {
+      if (mode === "historical") {
+        open("old");
+        elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
+        dispatch({ ...last("fileHistory"), entries: entries("old") });
+      } else {
+        const key = begin();
+        walk(key, entries("old"));
+      }
+      const rows = [row("tip"), ...baseRows];
+      refresh(rows, { workingTreeStatusUnavailable: true });
+      expect(mountedHashes()).toEqual(ids(rows));
+      expect(cursor()).toBe("old");
+      expect(elem("statusNotice").textContent).toBe(messages["fileHistory.restoreStatusFailed"]);
+      refresh(rows);
+      expect(cursor()).toBe("old");
+    }
+  );
 
   // Case: TC-858
   it("keeps watcher and manual refresh working after commit-anchored history takes over a partial return", () => {

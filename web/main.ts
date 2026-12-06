@@ -1076,8 +1076,8 @@ class GitKeizuView {
           if (this.pendingWorktree === pending) this.stopWorktreeReveal("error");
         });
       } else {
-        this.stopWorktreeReveal("error");
         if (!response.isRepo) active.onLoaded(false, false);
+        this.stopWorktreeReveal("error");
       }
       this.flushPendingLoadBranchesAndCommits();
       return;
@@ -1182,7 +1182,7 @@ class GitKeizuView {
     const incomplete =
       response.logIncomplete ||
       (response.workingTreeStatusUnavailable &&
-        (restore || this.pendingWorktree || this.fileHistory.isActive() || needsDirtyRow)) ||
+        (this.pendingWorktree || needsDirtyRow || (restore && !this.afterWorktreeRestore))) ||
       (unverifiedRows &&
         response.supplementalRowsComplete !== true &&
         !!this.worktreeSession.activeKey) ||
@@ -1215,7 +1215,7 @@ class GitKeizuView {
           ),
           true
         );
-        if (missingEndpoint && !response.logIncomplete && !response.workingTreeStatusUnavailable) {
+        if (!response.logIncomplete && response.commits.length > 0) {
           const next = this.afterWorktreeRestore;
           this.afterWorktreeRestore = undefined;
           next?.();
@@ -2364,6 +2364,8 @@ class GitKeizuView {
     }
     this.requestLoadBranches(forceRender, (branchChanges: boolean, isRepo: boolean) => {
       if (isRepo) {
+        if (document.getElementById(STATUS_NOTICE_ID)?.textContent === t("error.loadRepository"))
+          this.announceStatus("");
         this.requestLoadCommits(forceRender || branchChanges, (commitChanges: boolean) => {
           if (branchChanges || commitChanges) {
             if (
@@ -2377,6 +2379,8 @@ class GitKeizuView {
           }
         });
       } else {
+        this.tableElem.querySelector("#loadingHeader")?.remove();
+        this.announceStatus(t("error.loadRepository"), true);
         sendMessage({ command: "loadRepos", check: true });
       }
     });

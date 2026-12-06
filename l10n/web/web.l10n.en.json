@@ -53,6 +53,7 @@
   "a11y.commitOrdering": "Commit ordering",
   "a11y.closeDetails": "Close commit details",
   "loading.label": "Loading ...",
+  "error.loadRepository": "Could not read this repository. Use Refresh to try again.",
   "loading.commitDetails": "Loading {0} ...",
   "commitDetails.label": "Commit Details",
   "commitDetails.uncommittedChanges": "Uncommitted Changes",
