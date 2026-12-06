@@ -26,16 +26,17 @@ Git Keizu is an actively maintained fork of [Git Graph](https://github.com/mhutc
 ## Why Git Keizu
 
 - **Worktrees live in the graph** — create a worktree from a local branch or any commit, then open, reveal, or remove it from its label. Linked and detached-HEAD worktrees stay visible.
-- **Follow one file through history** — Highlight File History traces a file back across renames and merges and highlights its commits without hiding the rest of the graph.
+- **Follow one file through history** — open a tracked file’s history from the editor, Explorer, or a commit’s file list. Follow it across renames and merges while the rest of the graph stays visible.
 - **Decide before you delete** — Branch Cleanup lays out the facts for every local branch, and a rejected deletion explains why Git refused, including after squash merges.
 - **Stays out of your way** — Git operations refresh the graph without losing your place, context menus remember your recent actions per repository, and busy commits fold extra labels into a **+N** badge.
 
 ## Getting Started
 
-Open a folder or workspace that contains a Git repository. On first use, the Git Keizu Status Bar item may not be visible yet. Open the graph using either of these methods:
+Open a folder or workspace that contains a Git repository. You can open the graph in any of these ways:
 
 1. **Source Control**: Open VS Code's built-in Source Control view and click the Git Keizu graph button in the view title.
 2. **Command Palette**: Run `Git Keizu: View Git Keizu (git log)`.
+3. **Editor or Explorer**: Right-click in a tracked file’s editor or on the file in Explorer and choose **Show File History in Git Keizu**.
 
 ![Open Git Keizu from the Source Control view](./resources/screenshots/getting-started-source-control.png)
 
@@ -76,9 +77,14 @@ Select a commit to inspect its files and diffs, or Ctrl/Cmd+click a second commi
 - Open working-tree files directly from commit details; renamed files are resolved through Git rename tracking.
 - Compare a commit with **Uncommitted Changes** to see how your saved working-tree files differ from it. Each file opens with the commit on the left and a read-only copy of the saved file on the right.
 - Navigate commits with the keyboard without opening their details, start a comparison with `CTRL/CMD + ENTER`, follow parent links, and keep comparison state when switching tabs.
-- **Highlight File History**, started from the history icon on a file's row or from its context menu, follows a single file backwards from a commit — through renames and the merges that touched it — and highlights its commits on the graph without hiding anything else, with previous/next navigation and the file's row highlighted in each commit's details. While it is active, `↑` / `↓` step through the highlighted commits only and open their details, and `ESC` leaves the highlight once any open commit details are closed.
 
-![Highlight File History following a file across a rename](./resources/screenshots/file-history.gif)
+### Follow a file through history
+
+Right-click in the editor or on a file in Explorer and choose **Show File History in Git Keizu**. The file must exist in its worktree’s HEAD. Git Keizu selects the first commit in graph order that changed the file. To start from a particular revision, open that commit’s details and choose **Highlight File History** from the file row’s history icon or context menu.
+
+![Right-clicking map.ts in Explorer, opening its history, and pressing Down to reach the commit that renamed renderer.ts to map.ts](./resources/screenshots/file-history.gif)
+
+Press `↑` or `↓` to move between highlighted commits and open their details. The file row shows the name it had at that commit. If the match is older than the loaded rows, Git Keizu can load more. If your filters hide the history, it offers a temporary view. **Exit** restores your previous filters, depth, and position.
 
 ### Run Git actions from the graph
 
@@ -168,8 +174,8 @@ All settings are under the `git-keizu.*` namespace.
 | `fetchAvatars`                          | `false`        | Fetch commit author avatars from GitHub, GitLab, or Gravatar                          |
 | `graphColours`                          | _(12 colours)_ | Colours used on the graph (HEX, RGB, or RGBA array)                                   |
 | `graphStyle`                            | `rounded`      | Graph line style: `rounded` or `angular`                                              |
-| `initialLoadCommits`                    | `300`          | Number of commits to initially load                                                   |
-| `loadMoreCommits`                       | `100`          | Number of additional commits to load at a time                                        |
+| `initialLoadCommits`                    | `300`          | Commits to load initially (integer from 1 to 2,147,483,646)                           |
+| `loadMoreCommits`                       | `100`          | Additional commits per load (integer from 1 to 2,147,483,646)                         |
 | `loadMoreCommitsAutomatically`          | `true`         | Automatically load more commits when scrolling to the bottom                          |
 | `openNewTabEditorGroup`                 | `Active`       | Editor group for "Open File" in commit details: `Active`, `Beside`, `One`–`Nine`      |
 | `maxDepthOfRepoSearch`                  | `1`            | Maximum depth of subfolders to search for repositories                                |
