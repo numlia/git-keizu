@@ -1187,6 +1187,21 @@ class GitKeizuView {
         response.supplementalRowsComplete !== true &&
         !!this.worktreeSession.activeKey) ||
       (missingEndpoint && (restore || this.hasCurrentGraph()));
+    if (incomplete) {
+      const previous = this.getAppliedSearchHistory();
+      const info = response.history;
+      const changed =
+        info?.kind === "historyChanged" ||
+        (previous && info && changedHistoryPrefix(previous.info, info));
+      if (changed || response.logIncomplete || info?.kind !== "verified" || active?.searchMove) {
+        // The displayed rows can still be searched locally. Unloaded results depend on the failed read.
+        this.appliedHistory = undefined;
+        this.appliedGeneration = undefined;
+        this.pageToken = undefined;
+        if (this.findWidget.isVisible() || this.findWidget.history.owner || this.searchReturn)
+          this.findWidget.endHistorySearch(changed ? "historyChanged" : "unavailable");
+      }
+    }
     if (incomplete && (restore || this.pendingWorktree)) {
       if (restore) this.clearGraphRequests();
       if (restore || !this.hasCurrentGraph()) {

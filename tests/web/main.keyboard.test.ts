@@ -811,6 +811,47 @@ describe("full history search on the displayed graph", () => {
     }
   );
 
+  // Case: TC-813
+  it.each([true, false])(
+    "keeps loaded matches and rejects stale unread Find after a failed log, Find already open %s",
+    (opened) => {
+      const commits = [node("A", [], { message: "needle" }), node("B", [])];
+      request();
+      respond(commits, info(["A", "B"]));
+      if (opened) {
+        find("needle");
+        control("findStart").click();
+        hit(false);
+      }
+      const oldOwner = posts("startHistorySearch").at(-1);
+      const loaded = row("A");
+      const refresh = request();
+      dispatch({
+        ...refresh,
+        commits: [],
+        head: null,
+        moreCommitsAvailable: false,
+        logIncomplete: true,
+        history: { kind: "unavailable" }
+      });
+      if (!opened) find("needle");
+      expect(row("A")).toBe(loaded);
+      expect(control("findPosition").textContent).toBe("1 of 1");
+      if (opened)
+        expect(control("findStatus").textContent).toBe(ENGLISH_MESSAGES["find.unavailable"]);
+      expect(control("findStart").disabled).toBe(true);
+      control("findStart").click();
+      expect(posts("startHistorySearch")).toHaveLength(opened ? 1 : 0);
+      if (oldOwner)
+        expect(posts("cancelHistorySearch").at(-1)).toMatchObject({
+          generation: oldOwner.generation
+        });
+      request();
+      respond(commits, info(["A", "B"]));
+      expect(control("findStart").disabled).toBe(false);
+    }
+  );
+
   // Case: TC-814, TC-817
   it("recognizes a changed stash selector on a retained hash and merges matches loaded by hash (TC-814, TC-817)", () => {
     const ordinary = node("ordinary", []);
@@ -4873,6 +4914,17 @@ describe("full history navigation and return on the displayed graph", () => {
     reply([origin, target]);
     expect(posts("loadCommits")).toHaveLength(count + 1);
     expect(row(target.hash).classList.contains("findCurrentCommit")).toBe(true);
+  });
+
+  // Case: TC-826
+  it("reports an unreadable depth load and keeps the previous graph when navigating to an unread match", () => {
+    start();
+    batch([target], 400);
+    next();
+    reply([], [], { logIncomplete: true, history: { kind: "unavailable" } });
+    expect(button("findStatus").textContent).toBe(ENGLISH_MESSAGES["find.unavailable"]);
+    expect(row(origin.hash)).not.toBeNull();
+    expect(button("findStart").disabled).toBe(true);
   });
 
   // Case: TC-826
