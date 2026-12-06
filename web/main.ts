@@ -457,7 +457,7 @@ class GitKeizuView {
   private reloadWorktreeBase?: () => void;
   private afterWorktreeRestore?: () => void;
   private extraStarts: string[] = [];
-  private loadedRepo?: string;
+  private loadedQuery?: HistoryQuery;
   private armedWorktree?: string;
   private dismissedWorktree?: string;
   private pendingWorktree?: {
@@ -1138,7 +1138,9 @@ class GitKeizuView {
   }
 
   private hasCurrentGraph(): boolean {
-    return this.loadedRepo === this.currentRepo && this.tableElem.querySelector("table") !== null;
+    return (
+      this.loadedQuery?.repo === this.currentRepo && this.tableElem.querySelector("table") !== null
+    );
   }
 
   public receiveCommits(response: GG.ResponseLoadCommits) {
@@ -1238,13 +1240,35 @@ class GitKeizuView {
       } else this.triggerLoadCommitsCallback(false);
       return;
     }
-    if (incomplete && (this.fileHistory.isActive() || this.hasCurrentGraph())) {
+    if (
+      incomplete &&
+      (response.logIncomplete || this.fileHistory.isActive() || this.hasCurrentGraph())
+    ) {
+      if (response.logIncomplete && !this.fileHistory.isActive()) {
+        if (this.loadedQuery && sameHistoryQuery(this.loadedQuery, this.getHistoryQuery())) {
+          // Hard refresh temporarily replaces the table with a loading header.
+          if (!this.hasCurrentGraph()) this.render(true);
+        } else {
+          this.loadCommits(
+            [],
+            null,
+            false,
+            true,
+            response.authors,
+            response.worktrees,
+            false,
+            true
+          );
+        }
+      }
       this.triggerLoadCommitsCallback(false);
       this.announceStatus(
         t(
           response.workingTreeStatusUnavailable
             ? "fileHistory.restoreStatusFailed"
-            : "error.fileHistory"
+            : this.fileHistory.isActive()
+              ? "error.fileHistory"
+              : "fileHistory.restoreFailed"
         ),
         true
       );
@@ -1268,9 +1292,12 @@ class GitKeizuView {
     this.pageToken = response.pageToken;
     this.historyAuthors = response.authors;
     const statusFailure = t("fileHistory.restoreStatusFailed");
+    const notice = document.getElementById(STATUS_NOTICE_ID)?.textContent;
     if (
       !response.workingTreeStatusUnavailable &&
-      document.getElementById(STATUS_NOTICE_ID)?.textContent === statusFailure
+      (notice === statusFailure ||
+        notice === t("fileHistory.restoreFailed") ||
+        notice === t("error.fileHistory"))
     )
       this.announceStatus("");
     this.loadCommits(
@@ -1371,7 +1398,7 @@ class GitKeizuView {
     appending = false,
     local = false
   ) {
-    this.loadedRepo = this.currentRepo;
+    this.loadedQuery = this.getHistoryQuery();
     const authorList = authors ?? [...new Set(commits.map((commit) => commit.author))].sort();
     this.updateAuthorMenu(authorList, forceRender && !this.isLoadingMoreCommits);
     if (!local && (this.findWidget.history.owner || this.searchReturn)) {
@@ -1574,7 +1601,7 @@ class GitKeizuView {
       if (message.focusGraph && this.inWorktreeHistoryFocusScope())
         (this.getRowTargetElem() ?? this.tableElem).focus({ preventScroll: true });
       this.worktreeSession.begin(this.pendingWorktree.key);
-      if (repo === this.loadedRepo && this.tableElem.querySelector("table")) {
+      if (repo === this.loadedQuery?.repo && this.tableElem.querySelector("table")) {
         this.worktreeSession.capture(this.pendingWorktree.key, () => this.captureWorktreeView());
       }
       if (switching) return;
@@ -3654,7 +3681,7 @@ class GitKeizuView {
     this.expandedCommit = null;
     this.restoredPendingDetails = null;
     this.clearGraphRequests();
-    this.loadedRepo = undefined;
+    this.loadedQuery = undefined;
     this.dropWorktreeView();
     this.selectionGeneration++;
     this.pendingComparisonId = undefined;

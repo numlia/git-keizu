@@ -812,9 +812,14 @@ describe("full history search on the displayed graph", () => {
   );
 
   // Case: TC-813
-  it.each([true, false])(
-    "keeps loaded matches and rejects stale unread Find after a failed log, Find already open %s",
-    (opened) => {
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false]
+  ])(
+    "keeps loaded matches after a failed log, Find already open %s, toolbar refresh %s",
+    (opened, toolbar) => {
       const commits = [node("A", [], { message: "needle" }), node("B", [])];
       request();
       respond(commits, info(["A", "B"]));
@@ -825,7 +830,12 @@ describe("full history search on the displayed graph", () => {
       }
       const oldOwner = posts("startHistorySearch").at(-1);
       const loaded = row("A");
-      const refresh = request();
+      if (toolbar) {
+        control("refreshBtn").click();
+        expect(control("loadingHeader")).not.toBeNull();
+        loadBranches(true);
+      } else request();
+      const refresh = posts("loadCommits").at(-1)!;
       dispatch({
         ...refresh,
         commits: [],
@@ -835,7 +845,8 @@ describe("full history search on the displayed graph", () => {
         history: { kind: "unavailable" }
       });
       if (!opened) find("needle");
-      expect(row("A")).toBe(loaded);
+      if (toolbar) expect(row("A").textContent).toContain("needle");
+      else expect(row("A")).toBe(loaded);
       expect(control("findPosition").textContent).toBe("1 of 1");
       if (opened)
         expect(control("findStatus").textContent).toBe(ENGLISH_MESSAGES["find.unavailable"]);

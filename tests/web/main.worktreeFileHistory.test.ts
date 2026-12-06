@@ -294,6 +294,21 @@ beforeEach(async () => {
   graph();
 });
 describe("file menu entry on the displayed graph", () => {
+  // Case: TC-813
+  it("does not restore rows from a different branch filter after a failed log", () => {
+    setFilter("branchSelect", "side");
+    graph([], {
+      logIncomplete: true,
+      history: { kind: "unavailable" },
+      fileRowEvidence: { kind: "unavailable" }
+    });
+    expect(mountedHashes()).toEqual([]);
+    expect(elem("statusNotice").textContent).toBe(messages["fileHistory.restoreFailed"]);
+    refresh([row("side-only")]);
+    expect(mountedHashes()).toEqual(["side-only"]);
+    expect(elem("statusNotice").textContent).not.toBe(messages["fileHistory.restoreFailed"]);
+  });
+
   // Case: TC-851
   it("ends a cold repository load with a retryable error when Git cannot confirm the checkout", async () => {
     await boot();
@@ -1341,6 +1356,17 @@ describe("returning from a temporary file history graph", () => {
       );
     }
   );
+  // Case: TC-851
+  it("clears the log failure notice when the active graph recovers with identical rows", () => {
+    const key = begin();
+    walk(key, entries("old"));
+    refresh([], { logIncomplete: true, history: { kind: "unavailable" } });
+    expect(elem("statusNotice").textContent).toBe(messages["error.fileHistory"]);
+    refresh(baseRows);
+    expect(cursor()).toBe("old");
+    expect(elem("statusNotice").textContent).not.toBe(messages["error.fileHistory"]);
+  });
+
   // Case: TC-851
   it("keeps the active file and cursor when a replacement refresh cannot read the log", async () => {
     const a = begin();
