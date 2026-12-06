@@ -737,6 +737,38 @@ describe("checked graph candidates", () => {
     expect(await probe([older])).toEqual({ kind: "error" });
   });
   // Case: TC-425
+  it("rejects a partial traversal when a commit-graph entry loses its object", async () => {
+    await put("target", "born");
+    const birth = commit(repo);
+    git(repo, "switch", "-qc", "feature");
+    const feature = Array.from({ length: 8 }, (_, index) => commit(repo, String(index)));
+    git(repo, "switch", "main");
+    const tip = commit(repo, "unrelated tip");
+    git(repo, "commit-graph", "write", "--reachable");
+
+    const query = { ...base(), branches: ["feature"] };
+    const prefix = checked(await graph(query, 1));
+    const found = { kind: "found", hash: birth, position: 9 };
+    const candidate = () => probe([birth], query, fresh(), 1, prefix);
+    expect(await candidate()).toMatchObject(found);
+    const middle = feature[2];
+    const object = pathOf(`.git/objects/${middle.slice(0, 2)}/${middle.slice(2)}`);
+    await rename(object, `${object}.unavailable`);
+    try {
+      const entries = await ds.getFileHistory(repo, tip, "target", fresh(), "worktree");
+      expect(entries?.map((entry) => entry.hash)).toEqual([birth]);
+      expect(await graph(query, 20)).toMatchObject({
+        logIncomplete: true,
+        history: { kind: "unavailable" }
+      });
+      expect(await candidate()).toEqual({ kind: "error" });
+    } finally {
+      await rename(`${object}.unavailable`, object);
+    }
+    expect(await candidate()).toMatchObject(found);
+  });
+
+  // Case: TC-425
   it("stops at the matching row before parsing an unrelated older record", async () => {
     commit(repo, "subject containing XX7Nal-YARtTpjCikii9nJxER19D6diSyk-AWkPb");
     commit(repo);

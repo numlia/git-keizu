@@ -33,7 +33,7 @@ import {
   spliceLineageContinuation
 } from "./fileHistory";
 import { DEFAULT_GIT_PATH, resolveGitExecutable } from "./gitExecutable";
-import { GitHistorySearch, type SearchRefs } from "./gitHistorySearch";
+import { GitHistorySearch, gitReadError, type SearchRefs } from "./gitHistorySearch";
 import { isSafeGitRefArgument, isSafeRemoteName, isValidRefName } from "./refValidation";
 import {
   BranchCleanupAheadBehind,
@@ -187,8 +187,14 @@ type GitProcessResult =
   | { kind: "error"; error: Error }
   | { kind: "exit"; code: number | null; stdout: string; stderr: string };
 
+function successfulGitRead(
+  result: GitProcessResult
+): result is Extract<GitProcessResult, { kind: "exit" }> & { code: 0 } {
+  return result.kind === "exit" && result.code === 0 && gitReadError(result.stderr) === undefined;
+}
+
 function successfulGitLine(result: GitProcessResult): string | null {
-  return result.kind === "exit" && result.code === 0 && result.stdout.endsWith("\n")
+  return successfulGitRead(result) && result.stdout.endsWith("\n")
     ? result.stdout.slice(0, -1)
     : null;
 }
@@ -2464,7 +2470,7 @@ export class DataSource {
     ];
 
     const result = await this.spawnGitProcess(args, repo, signal);
-    if (result.kind !== "exit" || result.code !== 0) return { commits: [], complete: false };
+    if (!successfulGitRead(result)) return { commits: [], complete: false };
     const log = parseGitLogCommits(result.stdout);
     const returned = new Set(log.commits.map((row) => row.hash));
     if (
@@ -2569,7 +2575,7 @@ export class DataSource {
           )
         : null
     ]);
-    const success = log.kind === "exit" && log.code === 0;
+    const success = successfulGitRead(log);
     const lines = success ? log.stdout.split(/\r?\n/) : [""];
     const stashes: GitStash[] = [];
     let complete = lines.pop() === "" && success;
@@ -2892,7 +2898,7 @@ export class DataSource {
     if (result.kind === "error") {
       return { kind: "error", status: result.error.message.split(eolRegex).join("\n") };
     }
-    if (result.code === 0) {
+    if (successfulGitRead(result)) {
       return { kind: "ok", stdout: result.stdout };
     }
     const lines = (result.stderr !== "" ? result.stderr : result.stdout).split(eolRegex);
@@ -2909,7 +2915,7 @@ export class DataSource {
     signal?: AbortSignal
   ): Promise<T> {
     const result = await this.spawnGitProcess(args, repo, signal);
-    return result.kind === "exit" && result.code === 0 ? successValue(result.stdout) : errorValue;
+    return successfulGitRead(result) ? successValue(result.stdout) : errorValue;
   }
 
   private spawnGitChild(args: string[], repo: string) {

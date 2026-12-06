@@ -48,6 +48,7 @@ vi.mock("../../src/types", async (importOriginal) => ({
 
 import { getConfig } from "../../src/config";
 import { DataSource } from "../../src/dataSource";
+import { GitHistorySearch } from "../../src/gitHistorySearch";
 import type {
   BranchCleanupResult,
   CommitOrdering,
@@ -438,7 +439,7 @@ describe("continuing ordinary Git history", () => {
     });
 
     // Case: TC-401, TC-406
-    it.each(["empty", "valid", "exit", "malformed", "incomplete"])(
+    it.each(["empty", "valid", "diagnostic", "exit", "malformed", "incomplete"])(
       "waits for Git close and discards an invalid batch (%s)",
       async (mode) => {
         const request = await searchRequest();
@@ -459,7 +460,15 @@ describe("continuing ordinary Git history", () => {
                 ? ""
                 : `${row}${mode === "incomplete" ? "partial" : mode === "malformed" ? "bad\n" : ""}`
             );
-            log.child.stderr.end(mode === "exit" ? "read failure" : "");
+            if (mode === "diagnostic")
+              log.child.stderr.write("error: unable to open mailmap at .mailmap: missing\nerr");
+            log.child.stderr.end(
+              mode === "diagnostic"
+                ? "or: missing commit\n"
+                : mode === "exit"
+                  ? "read failure"
+                  : "warning: an error: example\n"
+            );
             ended();
           });
           return log.proc;
@@ -482,10 +491,49 @@ describe("continuing ordinary Git history", () => {
         } else {
           expect(result).toEqual({
             kind: "error",
-            message: mode === "exit" ? "read failure" : "Git returned an invalid history record."
+            message:
+              mode === "diagnostic"
+                ? "error: missing commit"
+                : mode === "exit"
+                  ? "read failure"
+                  : "Git returned an invalid history record."
           });
         }
         expect(log.child.stdout.destroyed).toBe(true);
+      }
+    );
+
+    // Case: TC-406, TC-425
+    it.each(["unsignalled exit", "diagnostic", "requested termination"])(
+      "checks the child's final outcome after a match (%s)",
+      async (outcome) => {
+        const log = controlledLog();
+        const scan = new GitHistorySearch(
+          0,
+          undefined,
+          async () => ({ kind: "ok", refs: [] }),
+          () => log.proc as cp.ChildProcessWithoutNullStreams,
+          (hash) => ({ hash, parentHashes: [], author: "", email: "", date: 0, message: "" }),
+          (hash) => hash === "match"
+        );
+        const pending = scan.next();
+        log.child.stdout.write("match\nunrelated\n");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(log.child.kill).toHaveBeenCalledOnce();
+        if (outcome === "requested termination") {
+          log.child.stderr.write("error: unable to open mail");
+          log.child.stderr.end("map at .mailmap: unreadable\nwarning: harmless\n");
+          log.child.emit("close", null, "SIGTERM");
+          expect(await pending).toMatchObject({ kind: "ok", commits: [{ hash: "match" }] });
+        } else {
+          if (outcome === "diagnostic") log.child.stderr.end("fatal: cannot read history");
+          log.finish(outcome === "diagnostic" ? 0 : 42);
+          expect(await pending).toEqual({
+            kind: "error",
+            message:
+              outcome === "diagnostic" ? "fatal: cannot read history" : "Git log failed (42)."
+          });
+        }
       }
     );
 

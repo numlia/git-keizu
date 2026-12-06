@@ -16,6 +16,12 @@ const CANCELLED = "History search was cancelled.";
 const INVALID_RECORD = "Git returned an invalid history record.";
 const MAX_ERROR_LENGTH = 4096;
 
+// Git can report a missing object on stderr and still exit successfully with a partial log.
+export function gitReadError(stderr: string): string | undefined {
+  // A missing mailmap affects name translation. Graph input validation checks it separately.
+  return /^(?:error:(?! unable to open mailmap at )|fatal:)[^\r\n]*/m.exec(stderr)?.[0];
+}
+
 /** A paused readable holds the pipe's bounded buffer, including bytes after the lookahead. */
 class HistoryLogReader {
   private lookahead?: GitCommit;
@@ -24,6 +30,7 @@ class HistoryLogReader {
   private ended = false;
   private failedExit = false;
   private stopping = false;
+  private sentTermination = false;
   private readonly closed: Promise<void>;
 
   constructor(
@@ -31,10 +38,16 @@ class HistoryLogReader {
     private readonly parse: (line: string) => GitCommit | undefined
   ) {
     let stderr = "";
+    let linePrefix = "";
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
       stderr = `${stderr}${chunk}`.slice(-MAX_ERROR_LENGTH);
+      const lines = `${linePrefix}${chunk}`;
+      const start = lines.lastIndexOf("\n") + 1;
+      const diagnostic = gitReadError(lines.slice(0, start));
+      linePrefix = lines.slice(start, start + MAX_ERROR_LENGTH);
+      if (diagnostic) this.fail(new Error(diagnostic.slice(0, MAX_ERROR_LENGTH)));
     });
     child.stdout.on("readable", () => this.wake?.());
     child.stdout.on("end", () => this.wake?.());
@@ -57,7 +70,9 @@ class HistoryLogReader {
     this.closed = new Promise((resolve) => {
       child.once("close", (code, signal) => {
         this.ended = true;
-        if (code !== 0) {
+        const diagnostic = gitReadError(linePrefix);
+        if (diagnostic) this.failure ??= new Error(diagnostic);
+        if (code !== 0 && !(this.sentTermination && signal === "SIGTERM")) {
           this.failure ??= new Error(stderr.trim() || `Git log failed (${signal ?? code}).`);
         }
         this.wake?.();
@@ -71,7 +86,7 @@ class HistoryLogReader {
     this.stop();
   }
 
-  private stop() {
+  private stop(drainErrors = false) {
     if (this.stopping) return;
     this.stopping = true;
     this.lookahead = undefined;
@@ -81,10 +96,10 @@ class HistoryLogReader {
       this.child.exitCode === null &&
       this.child.signalCode === null
     ) {
-      this.child.kill();
+      this.sentTermination = this.child.kill();
     }
     this.child.stdout.destroy();
-    this.child.stderr.destroy();
+    if (!drainErrors) this.child.stderr.destroy();
     this.child.stdin.destroy();
     this.wake?.();
   }
@@ -92,6 +107,12 @@ class HistoryLogReader {
   public async close() {
     this.stop();
     await this.closed;
+  }
+
+  public async finishMatch() {
+    this.stop(true);
+    await this.closed;
+    if (this.failure) throw this.failure;
   }
 
   public async checkFailure() {
@@ -183,7 +204,7 @@ export class GitHistorySearch {
       const { commits, skipped, hasMore, matched } = await this.reader.readBatch(this.stopAt);
       if (this.stopped) throw new Error(CANCELLED);
       // Release the log process before verifying the match, even when more output is pending.
-      if (matched) await this.reader.close();
+      if (matched) await this.reader.finishMatch();
       const after = await this.getRefs();
       if (this.stopped) throw new Error(CANCELLED);
       if (!matched) await this.reader.checkFailure();
