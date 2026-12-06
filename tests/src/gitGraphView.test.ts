@@ -1520,6 +1520,18 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       expect(mockRegisterRepoFromUri).not.toHaveBeenCalled();
       expect(createWebviewPanelMock).not.toHaveBeenCalled();
     });
+    // Case: TC-438
+    it("keeps a hidden graph in the background for an ineligible file", async () => {
+      await show(deps);
+      await ready();
+      const panel = createWebviewPanelMock.mock.results.at(-1)!.value;
+      panel.visible = false;
+      mocks.panelViewStateHandler!();
+      data.resolveWorktreeFile.mockResolvedValueOnce({ kind: "ineligible" });
+      await read();
+      expect(panel.reveal).not.toHaveBeenCalled();
+      expect(createWebviewPanelMock).toHaveBeenCalledOnce();
+    });
     // Case: TC-439
     it("checks the exact registered root after registration completes", async () => {
       const waiting = deferNextRegistration();
@@ -1774,11 +1786,13 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
         return rows;
       });
       const anchored = send("fileHistory", {
+        viewId: key.viewId,
         requestId: 1,
         repo: file.repo,
         anchorHash: file.originHash,
         filePath: file.filePath
       });
+      expect(data.getFileHistory).toHaveBeenCalledTimes(2);
       GitKeizuView.currentPanel!.dispose();
       await show(deps);
       await ready();
@@ -2011,7 +2025,11 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       const key = await bound();
       await send("worktreeHistoryApplied", key);
       await send("probeWorktreeHistory", { ...key, serial: 1, input: probeInput });
+      const page = { commits: [], head: null, authors: [], moreCommitsAvailable: false };
+      data.getCommits.mockResolvedValueOnce(page);
       await send("loadCommits", { ...query, maxCommits: 500, hard: false });
+      expect(data.getCommits).toHaveBeenCalledWith(file.repo, [], 500, true, [], "date");
+      expect(last("loadCommits")).toMatchObject(page);
       await send("applyWorktreeHistory", { ...key, serial: 2, proofId: "proof", depth: 500 });
       expect(data.materializeFileHistory).toHaveBeenCalledExactlyOnceWith(
         "proof",

@@ -2273,7 +2273,12 @@ describe("worktree cursor and anchored replacement", () => {
     h.controller.request("missing", OTHER_FILE_PATH);
     expect(
       h.controller.handleResponse(
-        response({ requestId: 2, anchorHash: "missing", entries: [entry("missing")] })
+        response({
+          requestId: 2,
+          anchorHash: "missing",
+          filePath: OTHER_FILE_PATH,
+          entries: [entry("missing")]
+        })
       )
     ).toBe(false);
     expect(h.controller.getCurrentHash()).toBe("h0");
@@ -2294,7 +2299,9 @@ describe("worktree cursor and anchored replacement", () => {
     h.controller.request("x1", OTHER_FILE_PATH);
     h.controller.exit(true);
     expect(
-      h.controller.handleResponse(response({ anchorHash: "x1", entries: [entry("x1")] }))
+      h.controller.handleResponse(
+        response({ anchorHash: "x1", filePath: OTHER_FILE_PATH, entries: [entry("x1")] })
+      )
     ).toBe(false);
     expect(h.controller.isActive()).toBe(false);
     const ordinary = setup();

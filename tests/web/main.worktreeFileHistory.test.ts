@@ -357,7 +357,7 @@ describe("file menu entry on the displayed graph", () => {
       graph(baseRows, { workingTreeStatusUnavailable: true });
       expect(document.activeElement).toBe(elem("findInput"));
       typeInFind("old");
-      expect(mounted("old")).not.toBeNull();
+      expect(elem("findPosition").textContent).toBe("1 of 1");
     }
   );
 
@@ -825,7 +825,7 @@ describe("file menu entry on the displayed graph", () => {
           found(key, 20001);
           expect(elem("dialog").textContent).toContain("filters");
           elem("dialogAction").click();
-          expect(elem("dialog").textContent).toContain("20,101");
+          expect(elem("dialog").textContent).toContain((20101).toLocaleString());
           elem("dialogAction").click();
           expect(document.activeElement).toBe(elem("findInput"));
         } else found(key, 925);
@@ -845,9 +845,28 @@ describe("file menu entry on the displayed graph", () => {
       const next = mode === "loaded" ? "old" : "winner";
       expect(cursor()).toBe(next);
       expect(last("commitDetails").commitHash).toBe(next);
+      if (mode === "loaded") {
+        const details = detail(next);
+        details.fileChanges[0] = {
+          ...details.fileChanges[0],
+          oldFilePath: "before.ts",
+          newFilePath: "before.ts"
+        };
+        dispatch({
+          command: "commitDetails",
+          searchKey: last("commitDetails").searchKey,
+          commitDetails: details
+        });
+        expect(
+          elem("commitDetails").querySelector<HTMLElement>(".gitFile.fileHistoryCurrent")?.dataset
+            .newfilepath
+        ).toBe("before.ts");
+        press("ArrowUp");
+        expect(last("commitDetails").commitHash).toBe("base");
+      }
       press("Escape");
       expect(elem("commitDetails")).toBeNull();
-      expect(cursor()).toBe(next);
+      expect(cursor()).toBe(mode === "loaded" ? "base" : next);
       press("Escape");
       expect(cursor()).toBeUndefined();
     }
@@ -895,7 +914,7 @@ describe("file menu entry on the displayed graph", () => {
       if (action === "dismiss filters") probeReply(key, { kind: "end" });
       found(key, 20001);
       expect(elem("dialog").textContent).toContain(
-        action === "dismiss depth" ? "20,101" : "filters"
+        action === "dismiss depth" ? (20101).toLocaleString() : "filters"
       );
       elem("dialogDismiss").click();
     } else walk(key, action === "lookup error" ? null : entries("old"));
@@ -1034,7 +1053,7 @@ describe("file menu entry on the displayed graph", () => {
   ] as const)("shows one depth prompt only above the threshold", (position, dismiss) => {
     const key = transfer(position);
     if (position === 19901) {
-      expect(elem("dialog").textContent).toContain("20,001");
+      expect(elem("dialog").textContent).toContain((20001).toLocaleString());
       if (dismiss) {
         elem("dialogDismiss").click();
         expect(finish(key)).toEqual(["cancelled"]);
@@ -1060,7 +1079,7 @@ describe("file menu entry on the displayed graph", () => {
     found(b, 19901);
     expect(elem("dialog").textContent).toContain("detached history");
     elem("dialogAction").click();
-    expect(elem("dialog").textContent).toContain("20,001");
+    expect(elem("dialog").textContent).toContain((20001).toLocaleString());
     elem("dialogDismiss").click();
     expect(finish(b)).toEqual(["cancelled"]);
     expect(cursor()).toBe("base");
@@ -1226,7 +1245,7 @@ describe("returning from a temporary file history graph", () => {
   });
   // Case: TC-855
   it("preserves the new document request after the old anchored reply", async () => {
-    open("old");
+    open("base");
     elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
     const a = last("fileHistory");
     await boot();
@@ -1235,8 +1254,10 @@ describe("returning from a temporary file history graph", () => {
     open("base");
     elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
     const b = last("fileHistory");
-    expect(a.requestId).toBe(b.requestId);
-    dispatch({ ...a, entries: entries("old") });
+    expect(a).toEqual({ ...b, viewId: a.viewId });
+    expect(a.viewId).not.toBe(b.viewId);
+    dispatch({ ...a, entries: entries("base") });
+    expect(cursor()).toBeUndefined();
     dispatch({ ...b, entries: entries("base") });
     expect(cursor()).toBe("base");
   });

@@ -6,8 +6,8 @@
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 21
-> Total Sections: 74
-> Total Cases: 530
+> Total Sections: 75
+> Total Cases: 531
 
 ## Shards
 
@@ -33,7 +33,7 @@
 | 12-path-highlight-01.md         | path-highlight         | 1        | 15    | 2026-10-03   |
 | 13-keyboard-accessibility-01.md | keyboard-accessibility | 4        | 55    | 2026-10-07   |
 | 13-keyboard-accessibility-02.md | keyboard-accessibility | 10       | 53    | 2026-10-08   |
-| 14-history-search-01.md         | history-search         | 4        | 28    | 2026-11-23   |
+| 14-history-search-01.md         | history-search         | 5        | 29    | 2026-12-06   |
 
 ## Origin Coverage
 

@@ -811,6 +811,19 @@ describe("full history search on the displayed graph", () => {
     }
   );
 
+  // Case: TC-864
+  it("applies readable replacement rows when the search snapshot is unavailable", () => {
+    request();
+    respond([node("A", [], { message: "needle" })], info(["A"]));
+    find("needle");
+    expect(control("findPosition").textContent).toBe("1 of 1");
+    request();
+    respond([node("B", [])], { kind: "unavailable" });
+    expect(row("B")).not.toBeNull();
+    expect(control("findPosition").textContent).toBe("No Results");
+    expect(control("findStart").disabled).toBe(true);
+  });
+
   // Case: TC-813
   it.each([
     [true, true],

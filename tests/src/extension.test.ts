@@ -239,6 +239,7 @@ vi.mock("vscode", () => ({
   },
   window: {
     activeTextEditor: undefined,
+    createWebviewPanel: vi.fn(),
     createQuickPick: vi.fn(() => ({
       show: vi.fn(),
       dispose: vi.fn(),
@@ -1394,7 +1395,7 @@ describe("file history command resources", () => {
       "/repo/file",
       expect.any(AbortSignal)
     );
-    expect(mocks.createOrShow).not.toHaveBeenCalled();
+    expect(vscode.window.createWebviewPanel).not.toHaveBeenCalled();
   });
   // Case: TC-046
   it("rejects invalid direct gestures without falling back", async () => {
@@ -1420,6 +1421,6 @@ describe("file history command resources", () => {
       expect.any(AbortSignal)
     );
     expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(10);
-    expect(mocks.createOrShow).not.toHaveBeenCalled();
+    expect(vscode.window.createWebviewPanel).not.toHaveBeenCalled();
   });
 });

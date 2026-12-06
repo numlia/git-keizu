@@ -3789,6 +3789,7 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     "worktree /home/user/wt8",
     `HEAD ${HASH_D}`,
     "detached",
+    "",
     ""
   ].join("\0");
   const BRANCH_AND_DETACHED_COLLECTION = {
@@ -3799,13 +3800,16 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     "worktree /home/user/project",
     `HEAD ${HASH_A}`,
     "branch refs/heads/main",
+    "",
     ""
   ].join("\0");
 
   function detachedPorcelain(entries: { path: string; head: string }[]): string {
     return entries
-      .map((entry) => [`worktree ${entry.path}`, `HEAD ${entry.head}`, "detached", ""].join("\0"))
-      .join("\0");
+      .map((entry) =>
+        [`worktree ${entry.path}`, `HEAD ${entry.head}`, "detached", "", ""].join("\0")
+      )
+      .join("");
   }
 
   function makeLogOutput(...lines: string[]): string {
@@ -4285,7 +4289,7 @@ describe("getWorktrees collection and pinned detached commits (S47)", () => {
     // Case: TC-311
     // Given: the only detached entry is the main worktree
     const spawn = setupDetachedSpawn({
-      porcelain: ["worktree /home/user/project", `HEAD ${HASH_D}`, "detached", ""].join("\0"),
+      porcelain: ["worktree /home/user/project", `HEAD ${HASH_D}`, "detached", "", ""].join("\0"),
       logOutput: makeLogOutput(makeCommitLine(HASH_A, HASH_B, "A", "a@t.com", 3, "a")),
       pinnedOutput: makeLogOutput(makeCommitLine(HASH_D, "", "D", "d@t.com", 1, "d"))
     });
