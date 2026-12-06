@@ -1,0 +1,15 @@
+{
+  "workbench.startupEditor": "none",
+  "workbench.tips.enabled": false,
+  "workbench.enableExperiments": false,
+  "workbench.secondarySideBar.defaultVisibility": "hidden",
+  "window.restoreWindows": "none",
+  "window.titleBarStyle": "custom",
+  "chat.disableAIFeatures": true,
+  "security.workspace.trust.enabled": false,
+  "update.mode": "none",
+  "extensions.ignoreRecommendations": true,
+  "extensions.autoCheckUpdates": false,
+  "telemetry.telemetryLevel": "off",
+  "git.openRepositoryInParentFolders": "never"
+}
