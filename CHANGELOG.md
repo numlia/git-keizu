@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-06
+
+### Added
+
+- **File history from the editor and Explorer**: Right-click in an editor or on a file in Explorer and choose **Show File History in Git Keizu**. Git Keizu traces the file from its worktree’s HEAD and selects the first matching commit in graph order. Press `↑` or `↓` to follow the file across renames.
+- **Older or filtered-out file history**: Git Keizu can load an older match or offer to temporarily show history hidden by filters or reachable only from a detached HEAD. It asks before loading more than 20,000 commits. **Exit** returns you to your previous graph view.
+
+### Changed
+
+- **Commit load settings**: `git-keizu.initialLoadCommits` and `git-keizu.loadMoreCommits` accept integers from 1 to 2,147,483,646. Git Keizu rounds existing fractional values down and clamps values outside that range.
+
+### Fixed
+
+- **Missing commits in file history**: File history includes root additions, merges that changed the file, and conversions between a file and a symlink. Git signature display settings and paths that share a name with a revision no longer interfere with the lookup.
+- **Linked worktree updates**: The graph picks up changes when a linked worktree’s Git metadata lives outside the workspace. On older Git versions, readable worktrees remain visible when a sibling registration is broken.
+- **Graph refresh and Find**: An ordinary refresh can show newly read commits when working-tree status is unavailable. If the commit log itself fails, Find can still search the rows already displayed for the same repository and filters. Results from unread history are discarded until a successful refresh verifies them.
+
 ## [1.10.1] - 2026-11-29
 
 This release fixes the file diffs opened from a comparison between a commit and **Uncommitted Changes**, which could show two committed versions instead of your working-tree changes.
@@ -761,7 +778,8 @@ This release is a codebase-wide correctness and robustness pass: 32 defects foun
 
 Initial release as Git Keizu — forked from [neo-git-graph](https://github.com/asispts/neo-git-graph) (originally [Git Graph](https://github.com/mhutchie/vscode-git-graph) by mhutchie, MIT).
 
-[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/numlia/git-keizu/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/numlia/git-keizu/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/numlia/git-keizu/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/numlia/git-keizu/compare/v1.8.0...v1.9.0

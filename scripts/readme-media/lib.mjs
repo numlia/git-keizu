@@ -120,6 +120,10 @@ async function openGitKeizu(page) {
   await page.keyboard.type(OPEN_COMMAND);
   await page.waitForTimeout(PALETTE_SETTLE_MS);
   await page.keyboard.press("Enter");
+  return waitForGraph(page);
+}
+
+export async function waitForGraph(page) {
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
@@ -146,17 +150,23 @@ async function hideDevelopmentHostTitle(page) {
   }, DEV_HOST_TITLE_PREFIX);
 }
 
-/** Opens the demo repository in Git Keizu, runs the capture, and always closes VS Code. */
-export async function withGitKeizu(repoPath, capture) {
+export async function withVSCode(repoPath, capture) {
   const { app, page } = await launch(repoPath);
   try {
+    await hideDevelopmentHostTitle(page);
+    await capture(page);
+  } finally {
+    await app.close();
+  }
+}
+
+export async function withGitKeizu(repoPath, capture) {
+  await withVSCode(repoPath, async (page) => {
     await closeSideBars(page);
     const view = await openGitKeizu(page);
     await hideDevelopmentHostTitle(page);
     await capture({ page, view });
-  } finally {
-    await app.close();
-  }
+  });
 }
 
 export async function installCursor(page, start) {
