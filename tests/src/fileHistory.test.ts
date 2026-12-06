@@ -214,7 +214,7 @@ describe("buildLineageQueryArgs / buildMergeQueryArgs / buildAncestryQueryArgs (
       "--no-show-signature",
       "--name-status",
       "--find-renames",
-      "--diff-filter=AMDR",
+      "--diff-filter=AMDRT",
       "-z",
       "abc123",
       "--",
@@ -250,7 +250,7 @@ describe("buildLineageQueryArgs / buildMergeQueryArgs / buildAncestryQueryArgs (
       "--no-show-signature",
       "--name-status",
       "--find-renames",
-      "--diff-filter=AMDR",
+      "--diff-filter=AMDRT",
       "-z",
       "abc123",
       "--",
@@ -442,11 +442,11 @@ describe("parseFileHistoryRecords (S3)", () => {
     expect(parseFileHistoryRecords(stdout)).toBeNull();
   });
 
-  it("returns null for the unknown statuses T, C100 and AM (TC-028)", () => {
+  it("returns null for the unknown statuses U, C100 and AM (TC-028)", () => {
     // Case: TC-028
-    // Given: three statuses outside --diff-filter=AMDR
+    // Given: three statuses outside --diff-filter=AMDRT
     const inputs = [
-      rec(h1, [p1], ["T", F]),
+      rec(h1, [p1], ["U", F]),
       rec(h1, [p1], ["C100", F, OTHER]),
       rec(h1, [p1], ["AM", F])
     ];
@@ -514,7 +514,7 @@ describe("parseFileHistoryRecords (S3)", () => {
   it("returns null instead of a partial result when a later record is malformed (TC-036)", () => {
     // Case: TC-036
     // Given: a valid first record followed by a malformed second one
-    const stdout = `${rec(h1, [p1], ["M", F])}${rec(p1, [p2], ["T", F])}`;
+    const stdout = `${rec(h1, [p1], ["M", F])}${rec(p1, [p2], ["U", F])}`;
 
     // When/Then: fail-closed, no array of the valid prefix
     expect(parseFileHistoryRecords(stdout)).toBeNull();
@@ -1627,7 +1627,7 @@ describe("copied destinations in worktree lineage", () => {
     const h1 = H(2),
       p1 = H(1);
     const args = buildLineageQueryArgs(h1, F, true);
-    expect(args).toContain("--diff-filter=AMDRC");
+    expect(args).toContain("--diff-filter=AMDRCT");
     expect(args.slice(-2)).toEqual(["--", F]);
     const stdout = rec(h1, [p1], ["C100", OTHER, F]);
     expect(parseFileHistoryRecords(stdout, true)?.[0].records[0].entries).toEqual([

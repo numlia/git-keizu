@@ -85,6 +85,7 @@ const LOG_FORMAT_FIELD_COUNT = 6;
 const STASH_FORMAT_FIELD_COUNT = 7;
 const STASH_SHOW_INCLUDE_UNTRACKED_OPTION = "-u";
 const DIFF_FILTER_AMDR_OPTION = "--diff-filter=AMDR";
+const COMMITTED_FILE_DIFF_FILTER = "--diff-filter=AMDRT";
 const DIFF_FILTER_R_OPTION = "--diff-filter=R";
 const DIFF_FIND_RENAMES_OPTION = "--find-renames";
 const NULL_BYTE_OPTION = "-z";
@@ -2747,7 +2748,8 @@ export class DataSource {
     const fileLookup: { [file: string]: number } = {};
     let ns = 0;
     while (ns < nameStatusFields.length && nameStatusFields[ns] !== "") {
-      const statusChar = (nameStatusFields[ns] ?? "")[0] ?? "";
+      const gitStatus = (nameStatusFields[ns] ?? "")[0] ?? "";
+      const statusChar = gitStatus === "T" ? "M" : gitStatus;
       if (!VALID_FILE_CHANGE_TYPES.has(statusChar)) break;
       if (statusChar === "R") {
         const oldFilePath = getPathFromStr(nameStatusFields[ns + 1] ?? "");
@@ -2817,7 +2819,7 @@ export class DataSource {
         "diff",
         statOption,
         DIFF_FIND_RENAMES_OPTION,
-        DIFF_FILTER_AMDR_OPTION,
+        COMMITTED_FILE_DIFF_FILTER,
         NULL_BYTE_OPTION,
         `${commitHash}^`,
         commitHash
@@ -2829,7 +2831,7 @@ export class DataSource {
       "-r",
       "--root",
       DIFF_FIND_RENAMES_OPTION,
-      DIFF_FILTER_AMDR_OPTION,
+      COMMITTED_FILE_DIFF_FILTER,
       NULL_BYTE_OPTION,
       commitHash
     ];

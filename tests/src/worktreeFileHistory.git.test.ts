@@ -206,6 +206,29 @@ describe("resolving and traversing the committed file", () => {
       expect(history?.map((entry) => entry.historicalPath)).toEqual(["a[A]"]);
     }
   });
+  // Case: TC-441
+  it.skipIf(process.platform === "win32")(
+    "shows a type change in file history and commit details",
+    async () => {
+      const name = "tracked";
+      await symlink("destination", pathOf(name));
+      const birth = commit(repo);
+      await rm(pathOf(name));
+      await put(name, "regular file");
+      const changed = commit(repo);
+      expect(await resolveFile(name)).toEqual(origin(repo, name, changed));
+      for (const mode of ["worktree", "historical"] as const) {
+        const history = await ds.getFileHistory(repo, changed, name, fresh(), mode);
+        expect(history?.map(({ hash, type }) => [hash, type])).toEqual([
+          [changed, "M"],
+          [birth, "A"]
+        ]);
+      }
+      expect((await ds.commitDetails(repo, changed, true, false))?.fileChanges).toContainEqual(
+        expect.objectContaining({ type: "M", oldFilePath: name, newFilePath: name })
+      );
+    }
+  );
   // Case: TC-439
   it("ends a copied worktree lineage at the destination birth", async () => {
     for (const [source, destination, text] of [

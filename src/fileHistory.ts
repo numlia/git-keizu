@@ -10,12 +10,13 @@ const PATHSPEC_SEPARATOR = "--";
 const EXCLUDE_REVISION_PREFIX = "^";
 const RECORD_FORMAT_ARG = "--format=%x1e%H%x00%P%x00";
 const LOG_DIFF_ARGS = ["--no-show-signature", "--name-status", "--find-renames"];
-const HISTORY_DIFF_FILTER = "--diff-filter=AMDR";
-const WORKTREE_LINEAGE_DIFF_FILTER = "--diff-filter=AMDRC";
+const HISTORY_DIFF_FILTER = "--diff-filter=AMDRT";
+const WORKTREE_LINEAGE_DIFF_FILTER = "--diff-filter=AMDRCT";
 const STATUS_ADDED = "A";
 const STATUS_MODIFIED = "M";
 const STATUS_DELETED = "D";
 const STATUS_RENAMED = "R";
+const STATUS_TYPE_CHANGED = "T";
 const STATUS_COPIED = "C";
 const COPY_STATUS_PATTERN = /^C(?:0\d{2}|100)$/;
 const RENAME_STATUS_PATTERN = /^R\d{3}$/;
@@ -153,6 +154,7 @@ export function buildAncestryQueryArgs(
 }
 
 function toSinglePathStatus(status: string): FileHistoryChangeType | null {
+  if (status === STATUS_TYPE_CHANGED) return STATUS_MODIFIED;
   if (status === STATUS_ADDED || status === STATUS_MODIFIED || status === STATUS_DELETED) {
     return status;
   }
