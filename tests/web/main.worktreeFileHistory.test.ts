@@ -295,6 +295,68 @@ beforeEach(async () => {
 });
 describe("file menu entry on the displayed graph", () => {
   // Case: TC-851
+  it("applies fresh ordinary commits when only the working-tree status is unavailable", () => {
+    open("old");
+    const rows = [row("new-tip"), ...baseRows];
+    refresh(rows, { workingTreeStatusUnavailable: true });
+    expect(mountedHashes()).toEqual(ids(rows));
+    expect(state().expandedCommit?.hash).toBe("old");
+    expect(elem("statusNotice").textContent).toBe(messages["fileHistory.restoreStatusFailed"]);
+    refresh(rows);
+    expect(mounted("new-tip")).not.toBeNull();
+    expect(elem("statusNotice").textContent).not.toBe(messages["fileHistory.restoreStatusFailed"]);
+  });
+
+  // Case: TC-858
+  it("keeps watcher and manual refresh working after commit-anchored history takes over a partial return", () => {
+    compare();
+    stage(transfer());
+    exit();
+    branches();
+    graph(baseRows, { workingTreeStatusUnavailable: true });
+    open("old");
+    elem("commitDetails").querySelector<HTMLElement>(".highlightFileHistory")!.click();
+    dispatch({ ...last("fileHistory"), entries: entries("old") });
+    expect(elem("fileHistoryPath").textContent).toContain("b.txt");
+    let reads = posts("loadCommits").length;
+    refresh([row("watcher-tip"), ...baseRows]);
+    expect(posts("loadCommits")).toHaveLength(reads + 1);
+    expect(mounted("watcher-tip")).not.toBeNull();
+    exit();
+    reads = posts("loadCommits").length;
+    elem("refreshBtn").click();
+    branches();
+    expect(posts("loadCommits")).toHaveLength(reads + 1);
+    const latest = [row("manual-tip"), ...baseRows];
+    graph(latest);
+    expect(mountedHashes()).toEqual(ids(latest));
+  });
+
+  // Case: TC-858
+  it.each([false, true])(
+    "keeps the latest selection across a second file command during recovery, edited %s",
+    (edited) => {
+      compare();
+      stage(transfer());
+      exit();
+      branches();
+      graph(baseRows, { workingTreeStatusUnavailable: true });
+      if (edited) open("old");
+      const second = begin({ filePath: "second.txt" });
+      branches();
+      graph();
+      walk(second, entries("old"));
+      expect(finish(second)).toEqual(["selected"]);
+      exit();
+      restore();
+      expect(state().expandedCommit).toMatchObject(
+        edited ? { hash: "old", compareWithHash: null } : { hash: "base", compareWithHash: "old" }
+      );
+      expect(elem("commitDetails")).not.toBeNull();
+    }
+  );
+
+  // Case: TC-851
   it("preserves detached details during the first retained-panel entry when the worktree list fails", () => {
     const rows = [row("detached"), ...baseRows];
     const metadata = {

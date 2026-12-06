@@ -1175,9 +1175,14 @@ class GitKeizuView {
       [details?.hash, details?.compareWithHash, target?.hash].some(
         (hash) => hash && !response.commits.some((row) => row.hash === hash)
       );
+    const needsDirtyRow =
+      details?.hash === UNCOMMITTED_CHANGES_HASH ||
+      details?.compareWithHash === UNCOMMITTED_CHANGES_HASH ||
+      target?.hash === UNCOMMITTED_CHANGES_HASH;
     const incomplete =
       response.logIncomplete ||
-      response.workingTreeStatusUnavailable ||
+      (response.workingTreeStatusUnavailable &&
+        (restore || this.pendingWorktree || this.fileHistory.isActive() || needsDirtyRow)) ||
       (unverifiedRows &&
         response.supplementalRowsComplete !== true &&
         !!this.worktreeSession.activeKey) ||
@@ -1247,6 +1252,12 @@ class GitKeizuView {
     }
     this.pageToken = response.pageToken;
     this.historyAuthors = response.authors;
+    const statusFailure = t("fileHistory.restoreStatusFailed");
+    if (
+      !response.workingTreeStatusUnavailable &&
+      document.getElementById(STATUS_NOTICE_ID)?.textContent === statusFailure
+    )
+      this.announceStatus("");
     this.loadCommits(
       response.commits,
       response.head,
@@ -1255,6 +1266,7 @@ class GitKeizuView {
       response.authors,
       response.worktrees
     );
+    if (response.workingTreeStatusUnavailable) this.announceStatus(statusFailure, true);
   }
 
   public receiveHistorySearchBatch(response: GG.ResponseHistorySearchBatch) {
@@ -1502,8 +1514,7 @@ class GitKeizuView {
 
   public loadFileHistory(response: GG.ResponseFileHistory) {
     if (this.fileHistory.handleResponse(response) && !this.worktreeSession.temporary) {
-      this.leaveWorktreeSession();
-      this.worktreeSession.finishRestore();
+      this.dropWorktreeView();
       this.saveState();
     }
   }

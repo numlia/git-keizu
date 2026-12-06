@@ -199,7 +199,7 @@ export class WorktreeHistorySession<Base> {
 
   public capture(key: EntryKey, read: () => Base): void {
     if (this.attempt && this.owns(key) && !this.attempt.base) {
-      this.attempt = { key, base: this.active?.base ?? read() };
+      this.attempt = { key, base: this.active?.base ?? this.restoring ?? read() };
     }
   }
 
