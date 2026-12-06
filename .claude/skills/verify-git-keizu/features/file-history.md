@@ -33,7 +33,10 @@ Preconditions:
   - `node "$K" text '#fileHistoryPath'` prints `src/map.ts` and `node "$K" text '#fileHistoryPosition'`
     prints `1 of 7`.
   - `node "$K" text 'tr.fileHistoryCurrent'` is the `Highlight the selected trail` row.
-  - `node "$K" text 'tr.fileHistoryMatch' --all` lists seven rows, the last being `Add map tile renderer`.
+  - `node "$K" count 'tr.fileHistoryMatch'` prints `7`, and the last line of
+    `node "$K" text 'tr.fileHistoryMatch' --all` is the `Add map tile renderer` row. Count with
+    `count`, not with `text --all | wc -l`: the current row carries an extra `Navigation target`
+    line.
 - **Step.** Run `node "$K" press ArrowDown`. `tr.fileHistoryCurrent` becomes
   `Add trail difficulty legend`, and `node "$K" text '#commitDetails .gitFile.fileHistoryCurrent'`
   prints `map.ts(+3|-0)`.
