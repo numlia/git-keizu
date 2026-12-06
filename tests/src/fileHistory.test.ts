@@ -209,6 +209,7 @@ describe("buildLineageQueryArgs / buildMergeQueryArgs / buildAncestryQueryArgs (
       "log",
       "--topo-order",
       "--follow",
+      "--root",
       "--format=%x1e%H%x00%P%x00",
       "--no-show-signature",
       "--name-status",

@@ -102,6 +102,7 @@ export function buildLineageQueryArgs(
     "log",
     "--topo-order",
     "--follow",
+    "--root",
     RECORD_FORMAT_ARG,
     ...LOG_DIFF_ARGS,
     copyBirths ? WORKTREE_LINEAGE_DIFF_FILTER : HISTORY_DIFF_FILTER,

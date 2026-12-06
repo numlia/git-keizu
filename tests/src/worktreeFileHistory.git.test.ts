@@ -2,6 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -144,6 +145,42 @@ describe("resolving and traversing the committed file", () => {
         origin(dir, "x", head, ref)
       );
   });
+  // Case: TC-410
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports unreadable checkout metadata without selecting an enclosing repository",
+    async () => {
+      const inner = pathOf("inner");
+      await mkdir(inner);
+      await put("outer-file", "content");
+      await put("inner/target", "outer version");
+      commit(repo);
+      await init(inner);
+      await put("inner/target", "inner version");
+      commit(inner);
+      for (const admin of [join(inner, ".git"), pathOf(".git")]) {
+        await chmod(admin, 0);
+        try {
+          expect(
+            await resolveFile(admin === pathOf(".git") ? "outer-file" : "inner/target")
+          ).toEqual({ kind: "error" });
+        } finally {
+          await chmod(admin, 0o755);
+        }
+      }
+    }
+  );
+
+  // Case: TC-411
+  it("finds a root addition even when Git suppresses root diff display", async () => {
+    await put("target", "content");
+    const tip = commit(repo);
+    for (const setting of ["false", "true"]) {
+      git(repo, "config", "log.showRoot", setting);
+      const history = await ds.getFileHistory(repo, tip, "target", fresh(), "worktree");
+      expect(history?.map((entry) => entry.hash)).toEqual([tip]);
+    }
+  });
+
   // Case: TC-411
   it("accepts empty blobs and exact literal Git names", async () => {
     for (const name of [
@@ -565,6 +602,25 @@ describe("checked graph candidates", () => {
     expect(await ds.isGitRepository(join(root, "removed"), undefined, true)).toBe(false);
     intercept(() => failed);
     expect(await ds.isGitRepository(repo, undefined, true)).toBeNull();
+  });
+
+  // Case: TC-436
+  it("resolves HEAD independently before deciding whether dirty details still exist", async () => {
+    showUncommittedChanges.mockReturnValue(true);
+    await put("target", "original");
+    const head = commit(repo);
+    await put("target", "edit");
+    let failRevision = false;
+    intercept((args) =>
+      args[0] === "show-ref" || (failRevision && args.includes("HEAD^{commit}"))
+        ? failed
+        : undefined
+    );
+    const recovered = await graph(base(), 10);
+    expect(recovered.head).toBe(head);
+    expect(recovered.commits[0].hash).toBe("*");
+    failRevision = true;
+    expect(await graph(base(), 10)).toMatchObject({ workingTreeStatusUnavailable: true });
   });
 
   // Case: TC-425
@@ -1101,6 +1157,48 @@ describe("checked graph candidates", () => {
     ).toEqual({ kind: "error" });
     expect(await probe([rows[4]])).toMatchObject({ kind: "found", position: 5 });
   });
+  // Case: TC-438
+  it.each(["append", "full"])(
+    "keeps a stash restored during the closing %s read ineligible",
+    async (mode) => {
+      await put("target", "base");
+      const baseHash = commit(repo);
+      await put("target", "edit");
+      git(repo, "stash", "push");
+      const stash = git(repo, "rev-parse", "refs/stash");
+      git(repo, "checkout", "-qb", "alias", stash);
+      git(repo, "stash", "drop");
+      commit(repo, "one");
+      commit(repo, "two");
+      const query = { ...base(), branches: ["alias"] };
+      const first = await graph(query, 2);
+      expect(first.pageToken).toBeTypeOf("number");
+      const beforeRefs = git(repo, "show-ref", "-d", "--head");
+      let reads = 0;
+      const fault = intercept((args) => {
+        if (args[0] !== "show-ref" || ++reads !== 2) return undefined;
+        git(repo, "stash", "store", "-m", "restored", stash);
+        return ok(`${beforeRefs}\n`);
+      });
+      if (mode === "append") {
+        expect(
+          await ds.getNextHistoryPage({
+            ...query,
+            command: "loadCommits",
+            maxCommits: 8,
+            hard: false,
+            pageToken: first.pageToken
+          })
+        ).toBeUndefined();
+        fault.mockRestore();
+      }
+      const load = await graph(query, 8);
+      const matches = new Set([stash, baseHash]);
+      expect(load.commits.some((row) => row.hash === stash)).toBe(true);
+      expect(load.commits.find((row) => isWorktreeHistoryMatch(row, matches))?.hash).toBe(baseHash);
+    }
+  );
+
   // Case: TC-438
   it("preserves query identity and ordinary paging across probes", async () => {
     const rows = commits(8),

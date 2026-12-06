@@ -424,17 +424,36 @@ export class DataSource {
     ).load;
   }
 
+  private async readGraphRefsAndStashes(query: FileGraphQuery, signal?: AbortSignal) {
+    const [refData, stashData] = await Promise.all([
+      this.getRefs(query.repo, query.showRemoteBranches, signal),
+      this.getStashes(query.repo, true, signal)
+    ]);
+    return {
+      refData,
+      stashes: stashData.stashes,
+      stashComplete: stashData.complete,
+      stashHashes: stashData.complete
+        ? new Set(stashData.stashes.map((stash) => stash.hash))
+        : await this.readStashMembership(query.repo, stashData.tip, signal)
+    };
+  }
+
   private async readGraphInputs(query: FileGraphQuery, signal?: AbortSignal) {
     const { repo, showRemoteBranches, authors } = query;
-    const [listing, refData, stashData] = await Promise.all([
+    const [listing, refsAndStashes] = await Promise.all([
       this.readWorktrees(repo, signal),
-      this.getRefs(repo, showRemoteBranches, signal),
-      this.getStashes(repo, true, signal)
+      this.readGraphRefsAndStashes(query, signal)
     ]);
+    const { refData, stashComplete, stashHashes } = refsAndStashes;
     const heads = collectDetachedHeads(listing.worktrees);
     const pins = await this.getPinnedDetachedCommits(repo, heads, authors, signal);
     const snapshot =
-      refData.searchSnapshot !== null && listing.complete && stashData.complete && pins.complete
+      refData.searchSnapshot !== null &&
+      listing.complete &&
+      stashComplete &&
+      stashHashes &&
+      pins.complete
         ? createHash("sha256")
             .update(
               JSON.stringify([
@@ -460,19 +479,15 @@ export class DataSource {
                 ),
                 listing.worktrees.detached.map(({ path, head, isMain }) => [path, head, isMain]),
                 pins.commits.map(({ hash, parentHashes }) => [hash, parentHashes]),
-                [...new Set(stashData.stashes.map((stash) => stash.hash))].sort()
+                [...stashHashes].sort()
               ])
             )
             .digest("hex")
         : null;
     return {
       worktrees: listing.worktrees,
-      refData,
-      stashes: stashData.stashes,
-      uncertainStashes: stashData.complete
-        ? undefined
-        : await this.readStashMembership(repo, stashData.tip, signal),
-      supplementalRowsComplete: listing.complete && pins.complete && stashData.complete,
+      ...refsAndStashes,
+      supplementalRowsComplete: listing.complete && pins.complete && stashComplete,
       pinnedCommits: pins.commits,
       snapshot
     };
@@ -517,18 +532,29 @@ export class DataSource {
       commits.splice(findPinnedInsertIndex(commits, pinnedCommit), 0, pinnedCommit);
     }
 
+    const showDirty = getConfig().showUncommittedChanges();
+    let head = refData.head;
     let statusAvailable = true;
-    if (refData.head !== null) {
+    if (showDirty && head === null && commits.length > 0) {
+      // A failed ref listing may omit HEAD even though its dirty row is still in the window.
+      const revision = await this.spawnGitProcess(
+        ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        repo,
+        signal
+      );
+      const verified = successfulGitLine(revision);
+      if (verified && FULL_OBJECT_ID.test(verified)) head = verified;
+      else statusAvailable = isQuietNegative(revision);
+    }
+    if (head !== null) {
       for (let i = 0; i < commits.length; i++) {
-        if (refData.head === commits[i].hash) {
-          const unsavedChanges = getConfig().showUncommittedChanges()
-            ? await this.getGitUnsavedChanges(repo, signal)
-            : null;
+        if (head === commits[i].hash) {
+          const unsavedChanges = showDirty ? await this.getGitUnsavedChanges(repo, signal) : null;
           statusAvailable = unsavedChanges !== undefined;
           if (unsavedChanges) {
             commits.unshift({
               hash: UNCOMMITTED_CHANGES_HASH,
-              parentHashes: [refData.head],
+              parentHashes: [head],
               author: UNCOMMITTED_CHANGES_HASH,
               email: "",
               date: Math.round(new Date().getTime() / 1000),
@@ -553,9 +579,6 @@ export class DataSource {
         date: commits[i].date,
         message: commits[i].message,
         refs: [],
-        ...(inputs.uncertainStashes === null || inputs.uncertainStashes?.has(commits[i].hash)
-          ? { fileHistoryIneligible: true as const }
-          : {}),
         stash: null
       });
     }
@@ -599,14 +622,30 @@ export class DataSource {
       }
     }
 
-    const closing = inputs.snapshot === null ? null : await this.readGraphInputs(query, signal);
-    const after = closing?.refData ?? (await this.getRefs(repo, showRemoteBranches, signal));
+    const checked = inputs.snapshot === null ? null : await this.readGraphInputs(query, signal);
+    const closing = checked ?? (await this.readGraphRefsAndStashes(query, signal));
+    const supplementalRowsComplete =
+      inputs.supplementalRowsComplete &&
+      (checked?.supplementalRowsComplete ?? closing.stashComplete);
+    const after = closing.refData;
     const fileRowEvidence: FileRowEvidence =
-      !completeLog || inputs.snapshot === null || !closing?.snapshot
+      !completeLog || inputs.snapshot === null || !checked?.snapshot
         ? { kind: "unavailable" }
-        : inputs.snapshot !== closing.snapshot
+        : inputs.snapshot !== checked.snapshot
           ? { kind: "changed" }
-          : { kind: "verified", snapshot: closing.snapshot };
+          : { kind: "verified", snapshot: checked.snapshot };
+    if (fileRowEvidence.kind !== "verified") {
+      for (const node of commitNodes) {
+        if (
+          node.stash === null &&
+          (inputs.stashHashes === null ||
+            closing.stashHashes === null ||
+            inputs.stashHashes.has(node.hash) ||
+            closing.stashHashes.has(node.hash))
+        )
+          node.fileHistoryIneligible = true;
+      }
+    }
     let history: SearchHistoryInfo;
     if (
       refData.searchSnapshot !== null &&
@@ -629,7 +668,8 @@ export class DataSource {
       extraStarts.length === 0 &&
       next &&
       refData.snapshot !== null &&
-      inputs.supplementalRowsComplete &&
+      supplementalRowsComplete &&
+      closing.stashes.length === 0 &&
       stashes.length === 0 &&
       worktrees.detached.length === 0 &&
       Object.keys(worktrees.branches).length > 0 &&
@@ -663,18 +703,13 @@ export class DataSource {
       authorsAvailable: authorList !== null,
       load: {
         ...(!statusAvailable ? { workingTreeStatusUnavailable: true as const } : {}),
-        ...(fileRowEvidence.kind === "unavailable"
-          ? {
-              supplementalRowsComplete:
-                inputs.supplementalRowsComplete && closing?.supplementalRowsComplete !== false
-            }
-          : {}),
+        ...(fileRowEvidence.kind === "unavailable" ? { supplementalRowsComplete } : {}),
         ...(!completeLog ? { logIncomplete: true as const } : {}),
         commits: commitNodes,
         history,
         fileRowEvidence,
         pageToken: this.historyPage?.token === token ? token : undefined,
-        head: refData.head,
+        head,
         moreCommitsAvailable: moreCommitsAvailable,
         authors: authorList ?? [],
         worktrees
@@ -1479,6 +1514,19 @@ export class DataSource {
     };
   }
 
+  private async hasCloserGitDirectory(parent: string, root?: string): Promise<boolean> {
+    for (let dir = parent; dir !== root; dir = path.dirname(dir)) {
+      try {
+        await lstat(path.join(dir, ".git"));
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (dir === path.dirname(dir)) break;
+    }
+    return false;
+  }
+
   /**
    * Resolve directory aliases without dereferencing the selected leaf, which
    * may itself be a tracked (and possibly dangling) symlink.
@@ -1510,8 +1558,14 @@ export class DataSource {
       );
       const topLevel = successfulGitLine(rootResult);
       if (topLevel === null) {
+        if (
+          rootResult.kind === "exit" &&
+          rootResult.stderr.startsWith("fatal: this operation must be run in a work tree")
+        )
+          return { kind: "ineligible" };
         return rootResult.kind === "exit" &&
-          rootResult.stderr.startsWith("fatal: not a git repository (or any ")
+          rootResult.stderr.startsWith("fatal: not a git repository (or any ") &&
+          !(await this.hasCloserGitDirectory(parent))
           ? { kind: "ineligible" }
           : { kind: "error" };
       }
@@ -1524,10 +1578,12 @@ export class DataSource {
         !path.isAbsolute(repo) ||
         path.relative(root, repo) !== "" ||
         path.isAbsolute(relative) ||
+        filePath.split("/").includes(".git") ||
         normalizeFileHistoryPath(filePath) !== filePath
       ) {
         return { kind: "ineligible" };
       }
+      if (await this.hasCloserGitDirectory(parent, root)) return { kind: "error" };
       const captured = await this.captureWorktreeHead(repo, filePath, signal);
       if (captured.kind !== "ok") return captured;
       const tree = await this.spawnGitProcess(
@@ -2294,6 +2350,8 @@ export class DataSource {
         : { kind: "unavailable" };
     if (
       after.snapshot !== page.refs ||
+      !closing.supplementalRowsComplete ||
+      closing.stashes.length > 0 ||
       JSON.stringify(worktrees) !== page.worktrees ||
       dirty !== null ||
       this.historyPage !== page
