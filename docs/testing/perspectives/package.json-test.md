@@ -268,8 +268,9 @@ The Advisory Database, the npm registry and main CI are external states that cha
 
 > Origin: Feature 063-01 (worktree file history)
 > Added: 2026-12-05
-> Status: active
+> Status: superseded
 > Supersedes: -
+> Superseded By: S5
 > Signature: `contributes.commands / contributes.menus`
 > Target Path: `package.json` (Editor and Explorer menu contributions)
 > Test File: `tests/src/extension.test.ts`
@@ -281,3 +282,20 @@ In the Extension Development Host, right-click a tracked editor document and an 
 | TC-044  | Inspect editor/context and explorer/context with file, remote-host, virtual-document and folder resource contexts. | Normal - native menu placement       | Each file menu exposes only its source-specific command for a supported resource. Folders in Explorer and virtual resources omit it. | `exposes file history in the two eligible file menus`        |
 | TC-045  | Resolve both command titles through package.nls.json and package.nls.ja.json.                                      | Normal - shared title                | Both IDs resolve to “Show File History in Git Keizu” and “Git Keizu でファイル履歴を表示” in their respective locales.               | `localizes both adapters with the shared file history title` |
 | TC-046  | Inspect the palette and SCM graph contribution.                                                                    | Normal - graph command compatibility | Neither file menu adapter appears in the palette. The existing graph command remains available from SCM and the palette.             | `keeps file menu adapters out of the graph command palette`  |
+
+## S5: File history visibility in native menus
+
+> Origin: Feature 063-03 (file history menu visibility)
+> Added: 2026-12-10
+> Status: active
+> Supersedes: S4
+> Signature: `contributes.configuration.properties / contributes.menus / contributes.commands`
+> Target Path: `package.json` (native file history menus and their visibility setting)
+> Test File: `tests/src/extension.test.ts`
+
+| Case ID | Input / Precondition                                                                                          | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                                                                                                                                              | Notes                                                                                                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TC-047  | Inspect the editor document, Explorer file and Explorer folder predicates with the setting unset, off and on. | Boundary - menu visibility                                                 | With the setting unset or on, `file` and `vscode-remote` documents expose only `git-keizu.showFileHistory` in the editor, and files expose only `git-keizu.showFileHistoryFromExplorer` in Explorer, both in `navigation`. Neither entry appears when off. Explorer folders and `git` or `untitled` resources never qualify. | Replaces TC-044. Assert the complete grouped predicates; verify local rendering when reopening each menu in VS Code.                                                                                    |
+| TC-048  | Resolve the title of each native command in both locale files.                                                | Normal - shared title                                                      | Both commands resolve to “Show File History in Git Keizu” in English and “Git Keizu でファイル履歴を表示” in Japanese.                                                                                                                                                                                                       | Carries forward TC-045.                                                                                                                                                                                 |
+| TC-049  | Inspect the Command Palette and SCM title contributions.                                                      | Normal - graph command compatibility                                       | Both native commands are hidden from the palette; the graph command remains available from SCM and the palette.                                                                                                                                                                                                              | Carries forward TC-046.                                                                                                                                                                                 |
+| TC-050  | Read `git-keizu.menu.showFileHistory` and resolve its description token in both locale files.                 | Type - setting schema and localization                                     | The type is `boolean`, default is `true` and description is `%config.menu.showFileHistory.description%`.                                                                                                                                                                                                                     | English: Show “Show File History in Git Keizu” in the editor and Explorer context menus. Japanese: エディターとエクスプローラーのコンテキストメニューに「Git Keizu でファイル履歴を表示」を表示します。 |
