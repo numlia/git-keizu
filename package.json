@@ -112,14 +112,14 @@
       "editor/context": [
         {
           "command": "git-keizu.showFileHistory",
-          "when": "config.git-keizu.menu.showFileHistory && (resourceScheme == file || resourceScheme == vscode-remote)",
+          "when": "config.git-keizu.menu.showFileHistory && resourceScheme == file || config.git-keizu.menu.showFileHistory && resourceScheme == vscode-remote",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
           "command": "git-keizu.showFileHistoryFromExplorer",
-          "when": "config.git-keizu.menu.showFileHistory && !explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
+          "when": "config.git-keizu.menu.showFileHistory && !explorerResourceIsFolder && resourceScheme == file || config.git-keizu.menu.showFileHistory && !explorerResourceIsFolder && resourceScheme == vscode-remote",
           "group": "navigation"
         }
       ],
