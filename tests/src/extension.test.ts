@@ -1284,6 +1284,9 @@ describe("native file history menus", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as {
     contributes: {
       commands: { command: string; title: string }[];
+      configuration: {
+        properties: Record<string, { type: string; default: unknown; description: string }>;
+      };
       menus: Record<string, { command: string; when?: string }[]>;
     };
   };
@@ -1326,6 +1329,29 @@ describe("native file history menus", () => {
     expect(menus.commandPalette.find((m) => m.command === VIEW_COMMAND)).toBeUndefined();
     expect(menus["scm/title"]).toContainEqual(expect.objectContaining({ command: VIEW_COMMAND }));
     expect(commands.find((m) => m.command === VIEW_COMMAND)?.title).toBeTruthy();
+  });
+  // Case: TC-050
+  it("declares the default-on file history menu setting in both locales", () => {
+    const setting = manifest.contributes.configuration.properties["git-keizu.menu.showFileHistory"];
+    expect(setting).toMatchObject({
+      type: "boolean",
+      default: true,
+      description: "%config.menu.showFileHistory.description%"
+    });
+    const key = setting.description.slice(1, -1);
+    for (const [path, description] of [
+      [
+        "package.nls.json",
+        "Show “Show File History in Git Keizu” in the editor and Explorer context menus."
+      ],
+      [
+        "package.nls.ja.json",
+        "エディターとエクスプローラーのコンテキストメニューに「Git Keizu でファイル履歴を表示」を表示します。"
+      ]
+    ]) {
+      const translations = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
+      expect(translations[key], path).toBe(description);
+    }
   });
 });
 // @see docs/testing/perspectives/src/extension-test.md
