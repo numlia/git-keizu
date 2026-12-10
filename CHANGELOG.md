@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-11
+
+### Added
+
+- **Optional file history shortcuts**: Turn off `git-keizu.menu.showFileHistory` to hide **Show File History in Git Keizu** from the editor and Explorer context menus the next time you open them. The setting is on by default and does not affect **Highlight File History** in commit details.
+
+### Fixed
+
+- **File history in Explorer on VS Code 1.74**: **Show File History in Git Keizu** now appears when you right-click a local or remote file in Explorer with the setting enabled. Folders remain excluded.
+
 ## [1.11.0] - 2026-12-06
 
 ### Added
@@ -778,7 +788,8 @@ This release is a codebase-wide correctness and robustness pass: 32 defects foun
 
 Initial release as Git Keizu — forked from [neo-git-graph](https://github.com/asispts/neo-git-graph) (originally [Git Graph](https://github.com/mhutchie/vscode-git-graph) by mhutchie, MIT).
 
-[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/numlia/git-keizu/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/numlia/git-keizu/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/numlia/git-keizu/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/numlia/git-keizu/compare/v1.9.0...v1.10.0

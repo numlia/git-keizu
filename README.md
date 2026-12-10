@@ -82,6 +82,8 @@ Select a commit to inspect its files and diffs, or Ctrl/Cmd+click a second commi
 
 Right-click in the editor or on a file in Explorer and choose **Show File History in Git Keizu**. The file must exist in its worktree’s HEAD. Git Keizu selects the first commit in graph order that changed the file. To start from a particular revision, open that commit’s details and choose **Highlight File History** from the file row’s history icon or context menu.
 
+If you prefer to open history from commit details, turn off `git-keizu.menu.showFileHistory` in VS Code settings. This hides the editor and Explorer shortcuts the next time you open either menu; **Highlight File History** stays available in the graph.
+
 ![Right-clicking map.ts in Explorer, opening its history, and pressing Down to reach the commit that renamed renderer.ts to map.ts](./resources/screenshots/file-history.gif)
 
 Press `↑` or `↓` to move between highlighted commits and open their details. The file row shows the name it had at that commit. If the match is older than the loaded rows, Git Keizu can load more. If your filters hide the history, it offers a temporary view. **Exit** restores your previous filters, depth, and position.
@@ -183,6 +185,7 @@ All settings are under the `git-keizu.*` namespace.
 | `showCurrentBranchByDefault`            | `false`        | Show only the current branch when the graph is opened                                 |
 | `showStatusBarItem`                     | `true`         | Show a Status Bar item to open Git Keizu                                              |
 | `menu.showRecentActions`                | `true`         | Show a "Recent" section at the top of context menus when recent actions are available |
+| `menu.showFileHistory`                  | `true`         | Show the file history command in the editor and Explorer context menus                |
 | `showUncommittedChanges`                | `true`         | Show uncommitted changes row in the graph                                             |
 | `tabIconColourTheme`                    | `colour`       | Tab icon theme: `colour` or `grey`                                                    |
 | `sourceCodeProviderIntegrationLocation` | `Inline`       | SCM title bar button position: `Inline` or `More Actions`                             |
