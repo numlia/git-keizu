@@ -1289,24 +1289,24 @@ describe("native file history menus", () => {
   };
   const { menus, commands } = manifest.contributes;
   const adapters = [EDITOR_HISTORY_COMMAND, EXPLORER_HISTORY_COMMAND];
-  // Case: TC-044
+  // Case: TC-047
   it("exposes file history in the two eligible file menus", () => {
     expect(menus["editor/context"].filter((m) => adapters.includes(m.command))).toEqual([
       {
         command: adapters[0],
-        when: "resourceScheme == file || resourceScheme == vscode-remote",
+        when: "config.git-keizu.menu.showFileHistory && (resourceScheme == file || resourceScheme == vscode-remote)",
         group: "navigation"
       }
     ]);
     expect(menus["explorer/context"].filter((m) => adapters.includes(m.command))).toEqual([
       {
         command: adapters[1],
-        when: "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
+        when: "config.git-keizu.menu.showFileHistory && !explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
         group: "navigation"
       }
     ]);
   });
-  // Case: TC-045
+  // Case: TC-048
   it("localizes both adapters with the shared file history title", () => {
     for (const [path, title] of [
       ["package.nls.json", "Show File History in Git Keizu"],
@@ -1319,7 +1319,7 @@ describe("native file history menus", () => {
       }
     }
   });
-  // Case: TC-046
+  // Case: TC-049
   it("keeps file menu adapters out of the graph command palette", () => {
     for (const command of adapters)
       expect(menus.commandPalette).toContainEqual({ command, when: "false" });
