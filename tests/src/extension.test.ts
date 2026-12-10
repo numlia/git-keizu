@@ -1284,29 +1284,46 @@ describe("native file history menus", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as {
     contributes: {
       commands: { command: string; title: string }[];
+      configuration: {
+        properties: Record<string, { type: string; default: unknown; description: string }>;
+      };
       menus: Record<string, { command: string; when?: string }[]>;
     };
   };
   const { menus, commands } = manifest.contributes;
   const adapters = [EDITOR_HISTORY_COMMAND, EXPLORER_HISTORY_COMMAND];
-  // Case: TC-044
-  it("exposes file history in the two eligible file menus", () => {
-    expect(menus["editor/context"].filter((m) => adapters.includes(m.command))).toEqual([
-      {
-        command: adapters[0],
-        when: "resourceScheme == file || resourceScheme == vscode-remote",
-        group: "navigation"
+  // Case: TC-047
+  it.each([
+    { menu: "editor/context", command: EDITOR_HISTORY_COMMAND, folder: false },
+    { menu: "explorer/context", command: EXPLORER_HISTORY_COMMAND, folder: false },
+    { menu: "explorer/context", command: EXPLORER_HISTORY_COMMAND, folder: true }
+  ])(
+    "checks native file history visibility in $menu (folder=$folder)",
+    ({ menu, command, folder }) => {
+      const entries = menus[menu].filter((entry) => adapters.includes(entry.command));
+      expect(entries).toEqual([{ command, group: "navigation", when: expect.any(String) }]);
+      // VS Code 1.74 splits on || and then &&; parentheses are part of the key or value.
+      const branches = entries[0]
+        .when!.split("||")
+        .map((branch) => branch.split("&&").map((term) => term.trim()));
+      const settingKey = "git-keizu.menu.showFileHistory";
+      const defaultValue = manifest.contributes.configuration.properties[settingKey].default;
+      for (const setting of [undefined, false, true]) {
+        for (const scheme of ["file", "vscode-remote", "git", "untitled"]) {
+          const trueTerms = new Set([`resourceScheme == ${scheme}`]);
+          if ((setting ?? defaultValue) === true) trueTerms.add(`config.${settingKey}`);
+          if (!folder) trueTerms.add("!explorerResourceIsFolder");
+          const visible = branches.some((branch) => branch.every((term) => trueTerms.has(term)));
+          const expected =
+            setting !== false && !folder && (scheme === "file" || scheme === "vscode-remote");
+          expect(visible, `${menu}: ${scheme}, folder=${folder}, setting=${setting}`).toBe(
+            expected
+          );
+        }
       }
-    ]);
-    expect(menus["explorer/context"].filter((m) => adapters.includes(m.command))).toEqual([
-      {
-        command: adapters[1],
-        when: "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
-        group: "navigation"
-      }
-    ]);
-  });
-  // Case: TC-045
+    }
+  );
+  // Case: TC-048
   it("localizes both adapters with the shared file history title", () => {
     for (const [path, title] of [
       ["package.nls.json", "Show File History in Git Keizu"],
@@ -1319,13 +1336,36 @@ describe("native file history menus", () => {
       }
     }
   });
-  // Case: TC-046
+  // Case: TC-049
   it("keeps file menu adapters out of the graph command palette", () => {
     for (const command of adapters)
       expect(menus.commandPalette).toContainEqual({ command, when: "false" });
     expect(menus.commandPalette.find((m) => m.command === VIEW_COMMAND)).toBeUndefined();
     expect(menus["scm/title"]).toContainEqual(expect.objectContaining({ command: VIEW_COMMAND }));
     expect(commands.find((m) => m.command === VIEW_COMMAND)?.title).toBeTruthy();
+  });
+  // Case: TC-050
+  it("declares the default-on file history menu setting in both locales", () => {
+    const setting = manifest.contributes.configuration.properties["git-keizu.menu.showFileHistory"];
+    expect(setting).toMatchObject({
+      type: "boolean",
+      default: true,
+      description: "%config.menu.showFileHistory.description%"
+    });
+    const key = setting.description.slice(1, -1);
+    for (const [path, description] of [
+      [
+        "package.nls.json",
+        "Show “Show File History in Git Keizu” in the editor and Explorer context menus."
+      ],
+      [
+        "package.nls.ja.json",
+        "エディターとエクスプローラーのコンテキストメニューに「Git Keizu でファイル履歴を表示」を表示します。"
+      ]
+    ]) {
+      const translations = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
+      expect(translations[key], path).toBe(description);
+    }
   });
 });
 // @see docs/testing/perspectives/src/extension-test.md

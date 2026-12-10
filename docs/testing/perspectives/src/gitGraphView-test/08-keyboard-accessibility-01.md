@@ -57,7 +57,9 @@ Perspectives for implementation item 1 of Task 9 in the implementation plan. Exi
 > Target Path: `src/gitGraphView.ts:755-851, 1086-1088` (`#controls` 798-806, `#statusNotice` 809, `#commitTable` 814 of `getHtmlForWebview()`, and `toolbarButton()`)
 > Test File: `tests/src/gitGraphView.test.ts`
 
-S42 TC-411 was a contract in which the host passes the Dropdown opener button names through `data-label` / `aria-labelledby`. Task 9 instead names the opener buttons through the `label` argument of the webview-side `Dropdown` (webview dictionary entries such as `t("toolbar.repo")`), and the host only keeps placing the `span.unselectable` display text next to `div.dropdown` as before (`web/dropdown-test.md` S11 TC-039 verifies that the name exists). This section replaces TC-411, and S42 TC-410 and TC-412 to TC-417 carry over with unchanged expected results (the tests keep the same Case IDs and stay in describe `GitKeizuView host HTML toolbar buttons, list name and status notice (S42)`).
+S42 TC-411 was a contract in which the host passes the Dropdown opener button names through `data-label` / `aria-labelledby`. Task 9 instead names the opener buttons through the `label` argument of the webview-side `Dropdown` (webview dictionary entries such as `t("toolbar.repo")`), and the host only keeps placing the `span.unselectable` display text next to `div.dropdown` as before (`web/dropdown-test.md` S11 TC-039 verifies that the name exists). This section replaces TC-411, and S42 TC-410 and TC-412 to TC-417 carry over (the tests keep the same Case IDs and stay in describe `GitKeizuView host HTML toolbar buttons, list name and status notice (S42)`).
+
+TC-417 keeps the same view-state keys. Feature 063-03 brings the expected number of `git-keizu.*` settings to 34 by adding `git-keizu.menu.showFileHistory`.
 
 | Case ID | Input / Precondition                                             | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                                                                                                                                                     | Notes                                                                                                         |
 | ------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -68,7 +70,7 @@ S42 TC-411 was a contract in which the host passes the Dropdown opener button na
 | Failure source                                           | Covering case or reason for exclusion                                  |
 | -------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Label text lost, separated from its mount                | TC-418                                                                 |
-| Toolbar buttons, order, list name, status, IDs, settings | Carried-over S42 TC-410, TC-412 to TC-417 (expected results unchanged) |
+| Toolbar buttons, order, list name, status, IDs, settings | Carried-over S42 TC-410, TC-412 to TC-417 (see the TC-417 count above) |
 | External dependencies, exceptions                        | excluded(HTML generation is string assembly and `hostT` is mocked)     |
 
 ### Task 12 test mapping (Feature 061-05) — S43

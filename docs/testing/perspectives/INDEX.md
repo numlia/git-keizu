@@ -1,10 +1,10 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-07T06:58:15+09:00
+> Auto-generated: 2026-12-10T23:08:43+09:00
 > Total sources: 63
 > Total physical files: 113
 > Total sections: 675
-> Total cases: 4041
+> Total cases: 4042
 
 ## Source File -> Perspectives (Forward Lookup)
 
@@ -19,7 +19,7 @@
 | `media/dropdown.css` | single-file | `media/dropdown-test.md` | 1 | 2 | 8 | 2026-10-07 |
 | `media/findwidget.css` | single-file | `media/findwidget-test.md` | 1 | 2 | 7 | 2026-10-07 |
 | `media/main.css` | single-file | `media/main-test.md` | 1 | 8 | 90 | 2026-10-07 |
-| `package.json` | single-file | `package.json-test.md` | 1 | 4 | 46 | 2026-12-05 |
+| `package.json` | single-file | `package.json-test.md` | 1 | 4 | 47 | 2026-12-10 |
 | `scripts/readme-media/make-demo-repo.sh` | single-file | `scripts/readme-media/make-demo-repo-test.md` | 1 | 1 | 3 | 2026-10-04 |
 | `src/avatarManager.ts` | single-file | `src/avatarManager-test.md` | 1 | 25 | 101 | 2026-07-19 |
 | `src/branchCleanup.ts` | single-file | `src/branchCleanup-test.md` | 1 | 5 | 43 | 2026-08-25 |
@@ -162,7 +162,8 @@
 | Feature 061-06 (light-spec-plan) | `web/main-test/INDEX.md`, `web/refOverflow-test.md` |
 | Feature 061-07 (saved working-tree comparisons) | `src/gitGraphView-test/INDEX.md`, `src/savedDiffFileSystem-test.md`, `web/main-test/INDEX.md` |
 | Feature 062-01 (PR #114 follow-up) | `src/config-test/INDEX.md`, `src/extension-test.md`, `src/gitGraphView-test/INDEX.md`, `src/worktreePath-test.md`, `web/branchCleanupPanel-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/refMenu-test/INDEX.md` |
-| Feature 063-01 (worktree file history) | `package.json-test.md`, `src/dataSource-test/INDEX.md`, `src/extension-test.md`, `src/fileHistory-test.md`, `src/gitGraphView-test/INDEX.md`, `src/refValidation-test.md`, `src/repoManager-test.md`, `src/types-test.md`, `src/worktree-test.md`, `web/fileHistory-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/worktreeHistorySession-test.md` |
+| Feature 063-01 (worktree file history) | `src/dataSource-test/INDEX.md`, `src/extension-test.md`, `src/fileHistory-test.md`, `src/gitGraphView-test/INDEX.md`, `src/refValidation-test.md`, `src/repoManager-test.md`, `src/types-test.md`, `src/worktree-test.md`, `web/fileHistory-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/worktreeHistorySession-test.md` |
+| Feature 063-03 (file history menu visibility) | `package.json-test.md` |
 | K2 demo-repository-config (light-spec-plan) | `scripts/readme-media/make-demo-repo-test.md` |
 | PR #163 verification action log | `skills/verify-git-keizu/keizu-test.md` |
 | light-spec-plan notes/features/042/spec.md | `src/avatarManager-test.md` |

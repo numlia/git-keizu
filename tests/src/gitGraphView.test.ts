@@ -6936,7 +6936,7 @@ describe("GitKeizuView host HTML toolbar buttons, list name and status notice (S
     "dialog"
   ];
   // git-keizu.* configuration entries, including worktreePathTemplate.
-  const CONFIGURATION_ENTRY_COUNT = 33;
+  const CONFIGURATION_ENTRY_COUNT = 34;
   const VIEW_STATE_KEYS = [
     "commitOrdering",
     "dateFormat",

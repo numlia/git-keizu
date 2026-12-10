@@ -36,6 +36,7 @@
   "config.keyboardShortcutScrollToStash.description": "スタッシュ項目へスクロールするキーボードショートカットを指定します。形式: \"CTRL/CMD + <letter>\"。無効化するには \"UNASSIGNED\" を設定します。",
   "config.loadMoreCommitsAutomatically.description": "有効にすると、グラフの下端までスクロールしたときに追加コミットを自動で読み込みます。",
   "config.menu.showRecentActions.description": "最近使った安全な操作がある場合、commit / branch / file コンテキストメニューの先頭に Recent セクションを表示します。",
+  "config.menu.showFileHistory.description": "エディターとエクスプローラーのコンテキストメニューに「Git Keizu でファイル履歴を表示」を表示します。",
   "config.dialog.merge.noFastForward.description": "Merge ダイアログの \"Create a new commit even if fast-forward is possible\" チェックボックスの既定状態です。",
   "config.dialog.merge.squashCommits.description": "Merge ダイアログの \"Squash Commits\" チェックボックスの既定状態です。",
   "config.dialog.merge.noCommit.description": "Merge ダイアログの \"No Commit\" チェックボックスの既定状態です。",
