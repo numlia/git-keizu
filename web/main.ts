@@ -4447,15 +4447,25 @@ class GitKeizuView {
     const isStash = this.buildFileHistoryMenuContext().isStash;
     return (gitFile) => canHighlightFileHistory(expandedCommit, isStash, gitFile.type);
   }
+  private canViewCommitImages(): boolean {
+    const expandedCommit = this.expandedCommit;
+    return (
+      expandedCommit !== null &&
+      expandedCommit.hash !== UNCOMMITTED_CHANGES_HASH &&
+      expandedCommit.compareWithHash === null &&
+      this.commits[this.commitLookup[expandedCommit.hash]]?.stash === null
+    );
+  }
   private buildFilesSectionInnerHtml(
     fileViewType: FileViewType,
     fileChanges: GG.GitFileChange[],
     fileTree: GitFolder
   ): string {
     const canHighlight = this.buildFileHistoryActionPredicate();
+    const allowCommitImages = this.canViewCommitImages();
     return fileViewType === FILE_VIEW_LIST
-      ? generateGitFileListHtml(fileChanges, canHighlight)
-      : generateGitFileTreeHtml(fileTree, fileChanges, canHighlight);
+      ? generateGitFileListHtml(fileChanges, canHighlight, allowCommitImages)
+      : generateGitFileTreeHtml(fileTree, fileChanges, canHighlight, allowCommitImages);
   }
   // Every control is a native button: Enter / Space run the same click handler as the mouse,
   // and the child buttons stop propagation so neither the row wrapper nor the commit row acts.
@@ -4568,6 +4578,7 @@ class GitKeizuView {
     ) {
       return;
     }
+    const image = fileRow.dataset.imageDiff === "true" && this.canViewCommitImages();
     // When in comparison mode, normalize order so diff always shows old → new
     let diffCommitHash = this.expandedCommit.hash;
     let diffCompareWithHash = this.expandedCommit.compareWithHash;
@@ -4583,7 +4594,8 @@ class GitKeizuView {
       oldFilePath: decodeURIComponent(fileRow.dataset.oldfilepath!),
       newFilePath: decodeURIComponent(fileRow.dataset.newfilepath!),
       type: <GG.GitFileChangeType>fileRow.dataset.type,
-      ...(diffCompareWithHash !== null ? { compareWithHash: diffCompareWithHash } : {})
+      ...(diffCompareWithHash !== null ? { compareWithHash: diffCompareWithHash } : {}),
+      ...(image ? { image: true as const } : {})
     });
   }
   // A row that is its own tab stop (no enabled child button) opens its menu on Enter / Space;
