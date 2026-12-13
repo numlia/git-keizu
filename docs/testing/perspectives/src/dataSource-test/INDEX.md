@@ -6,8 +6,8 @@
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 11
-> Total Sections: 56
-> Total Cases: 393
+> Total Sections: 57
+> Total Cases: 394
 
 ## Shards
 
@@ -19,7 +19,7 @@
 | 02-branch-worktree-02.md    | branch-worktree    | 5        | 49    | 2026-08-06   |
 | 02-branch-worktree-03.md    | branch-worktree    | 1        | 26    | 2026-11-22   |
 | 03-author-watch-paths-01.md | author-watch-paths | 8        | 38    | 2026-11-22   |
-| 04-spawn-refname-diff-01.md | spawn-refname-diff | 9        | 47    | 2026-12-13   |
+| 04-spawn-refname-diff-01.md | spawn-refname-diff | 10       | 48    | 2026-12-13   |
 | 05-git-path-01.md           | git-path           | 1        | 3     | 2026-07-19   |
 | 06-branch-cleanup-01.md     | branch-cleanup     | 1        | 14    | 2026-08-25   |
 | 07-file-history-01.md       | file-history       | 4        | 47    | 2026-10-28   |

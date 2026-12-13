@@ -210,3 +210,24 @@ Numeric boundaries (0 / minimum / maximum / +/-1) are out of scope because the s
 Use `setupSpawnForCommitDetails` from S39 and the existing root, stash, working-tree and comparison fixtures. Map each fixture to its case ID in this section. Keep TC-204 as a comparison regression.
 
 For TC-448 byte fixtures, feed Buffers to normal and root commit details. Vary each rename path independently in each stream. Use a literal U+FFFD in the exact neighbor to distinguish valid UTF-8 from a replacement produced by decoding.
+
+## S64: Raw historical image blob reads
+
+> Origin: Feature 064-02 (historical image preview)
+> Added: 2026-12-13
+> Status: active
+> Supersedes: -
+
+**Signature**: `readHistoricalBlob(repo: string, ref: string, filePath: string): Promise<Buffer>` / `historicalBlobSize(repo: string, ref: string, filePath: string): Promise<number>`
+**Target Path**: `src/dataSource.ts`
+**Test File**: [`tests/src/dataSource.git.test.ts`](../../../../../tests/src/dataSource.git.test.ts)
+
+Historical image resources read committed blobs with `git cat-file` without decoding stdout as UTF-8 or invoking a diff driver's text conversion. Size queries use `cat-file -s`; byte reads use `cat-file blob`. Neither operation touches the working tree.
+
+| Case ID | Input / Precondition                                                                                                                                                                   | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                                                           | Notes                                                                                                    |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| TC-870  | Commit two non-UTF8 zero-containing versions of `pics/old #%.JPG`, enable a benign textconv driver whose `--textconv` patch differs, dirty the working file, then read both revisions. | Normal - exact raw bytes through real Git                                  | The textconv and binary diff output differ, while `readHistoricalBlob` returns the exact parent and selected buffers. Sizes match the committed byte lengths. A missing blob rejects, and working-tree bytes and status remain unchanged. | I. Use a real repository and `git hash-object` as the converter. Do not require UTF-8 valid image bytes. |
+
+### Test mapping
+
+Use the real-repository fixture in `tests/src/dataSource.git.test.ts`. Configure the converter locally inside the disposable repository, pass the special path as one spawn argument and compare buffers by content rather than UTF-8 text. Provider-side validation belongs to [historicalImageFileSystem S1](../historicalImageFileSystem-test.md#s1-stateless-raw-historical-image-resources).

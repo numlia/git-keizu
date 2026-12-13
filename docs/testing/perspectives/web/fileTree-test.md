@@ -205,4 +205,4 @@ HTML structure perspectives for implementation plan R4.3 and Task 8. The classes
 
 ### Test mapping
 
-Reuse the file-row DOM fixture and call `generateGitFileListHtml` and `generateGitFileTreeHtml`. Map each fixture to its case ID. Displayed-commit selection and dispatch are covered by [web/main.ts S100](main-test/06-file-actions-01.md#s100-bindfileviewlisteners-dispatches-historical-image-actions-from-the-displayed-details).
+Reuse the file-row DOM fixture and call `generateGitFileListHtml` and `generateGitFileTreeHtml`. The suffix decision itself is the shared `isHistoricalImagePath` predicate in `src/types.ts`; these cases prove both public generators use that classification. Map each fixture to its case ID. Displayed-commit selection and dispatch are covered by [web/main.ts S100](main-test/06-file-actions-01.md#s100-bindfileviewlisteners-dispatches-historical-image-actions-from-the-displayed-details).
