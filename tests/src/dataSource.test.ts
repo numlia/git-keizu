@@ -53,7 +53,7 @@ type DataSourceWithPrivate = DataSource & {
   getAuthors: (repo: string) => Promise<string[]>;
 };
 
-function createMockProcess(stdoutData: string, exitCode = 0, emitError = false) {
+function createMockProcess(stdoutData: string | Buffer, exitCode = 0, emitError = false) {
   const stdoutEmitter = new EventEmitter();
   const stderrEmitter = new EventEmitter();
   const proc = new EventEmitter();
@@ -5654,8 +5654,8 @@ describe("numstat shared record parser (S39)", () => {
   });
 
   function setupSpawnForCommitDetails(
-    nameStatusOutput: string,
-    numStatOutput: string,
+    nameStatusOutput: string | Buffer,
+    numStatOutput: string | Buffer,
     parents = "parent111"
   ) {
     const detailsLine = [
@@ -6012,6 +6012,102 @@ describe("numstat shared record parser (S39)", () => {
           ...binaryCounts
         }
       ]);
+    });
+
+    const replacementPath = "photo-\uFFFD.png";
+    const validUtf8Path = Buffer.from(replacementPath);
+    const invalidUtf8Path = Buffer.from("photo-\xe9.png", "latin1");
+    const neighborPath = "neighbor-\uFFFD.png";
+
+    // Case: TC-448
+    it.each([
+      { label: "normal", isRoot: false },
+      { label: "root", isRoot: true }
+    ])("omits evidence for invalid UTF-8 in a $label commit", async ({ isRoot }) => {
+      const header = isRoot ? `${commitHash}\0` : "";
+      const statOnlyPath = "stat-\uFFFD.png";
+      const invalidStatOnlyPath = Buffer.from("stat-\xe9.png", "latin1");
+      const invalidCountPath = Buffer.from("count-\xe9.png", "latin1");
+      setupSpawnForCommitDetails(
+        Buffer.concat([
+          Buffer.from(`${header}${isRoot ? "A" : "M"}\0`),
+          invalidUtf8Path,
+          Buffer.from(`\0M\0${neighborPath}\0M\0${statOnlyPath}\0M\0`),
+          invalidCountPath,
+          Buffer.from("\0")
+        ]),
+        Buffer.concat([
+          Buffer.from(`${header}-\t-\t`),
+          invalidUtf8Path,
+          Buffer.from(`\0-\t-\t${neighborPath}\0-\t-\t`),
+          invalidStatOnlyPath,
+          Buffer.from("\u00003\t2\t"),
+          invalidCountPath,
+          Buffer.from("\0")
+        ]),
+        isRoot ? "" : "parent111"
+      );
+
+      const result = await ds.commitDetails(REPO, commitHash, !isRoot, false);
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        {
+          oldFilePath: replacementPath,
+          newFilePath: replacementPath,
+          type: isRoot ? "A" : "M",
+          ...binaryCounts
+        },
+        {
+          oldFilePath: neighborPath,
+          newFilePath: neighborPath,
+          type: "M",
+          ...binaryCounts,
+          binaryNumstat: true
+        },
+        { oldFilePath: statOnlyPath, newFilePath: statOnlyPath, type: "M", ...binaryCounts },
+        {
+          oldFilePath: "count-\uFFFD.png",
+          newFilePath: "count-\uFFFD.png",
+          type: "M",
+          additions: 3,
+          deletions: 2
+        }
+      ]);
+      expect(spawnMock).toHaveBeenCalledTimes(3);
+    });
+
+    // Case: TC-448
+    it.each([
+      { stream: "name-status", side: "source" },
+      { stream: "name-status", side: "destination" },
+      { stream: "numstat", side: "source" },
+      { stream: "numstat", side: "destination" }
+    ])("omits evidence for invalid UTF-8 in the $stream rename $side", async ({ stream, side }) => {
+      const otherPath = "other.png";
+      const rename = (header: string, pathBytes: Buffer) =>
+        Buffer.concat(
+          side === "source"
+            ? [Buffer.from(header), pathBytes, Buffer.from(`\0${otherPath}\0`)]
+            : [Buffer.from(`${header}${otherPath}\0`), pathBytes, Buffer.from("\0")]
+        );
+      setupSpawnForCommitDetails(
+        rename("R100\0", stream === "name-status" ? invalidUtf8Path : validUtf8Path),
+        rename("-\t-\t\0", stream === "numstat" ? invalidUtf8Path : validUtf8Path)
+      );
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        {
+          oldFilePath: side === "source" ? replacementPath : otherPath,
+          newFilePath: side === "destination" ? replacementPath : otherPath,
+          type: "R",
+          ...binaryCounts
+        }
+      ]);
+      expect(spawnMock).toHaveBeenCalledTimes(3);
     });
 
     // Case: TC-448

@@ -108,6 +108,7 @@ const GIT_INITIAL_HEAD = "(initial)";
 const GIT_DETACHED_HEAD = "(detached)";
 const STATUS_HEAD_HEADER = "# branch.head ";
 const STATUS_OID_HEADER = "# branch.oid ";
+const UTF8_REPLACEMENT_CHARACTER = "\uFFFD";
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export const COMMIT_ORDER_FLAGS: Readonly<Record<CommitOrdering, string>> = {
@@ -186,7 +187,7 @@ type GitQueryResult = { kind: "ok"; stdout: string } | { kind: "error"; status: 
 
 type GitProcessResult =
   | { kind: "error"; error: Error }
-  | { kind: "exit"; code: number | null; stdout: string; stderr: string };
+  | { kind: "exit"; code: number | null; stdout: string; stdoutBytes: Buffer; stderr: string };
 
 function successfulGitRead(
   result: GitProcessResult
@@ -742,12 +743,32 @@ export class DataSource {
       );
       const numStatArgs = this.buildDiffArgs(isStash, hasParents, NUMSTAT_OPTION, commitHash);
       const isRootCommit = !hasParents && !isStash;
-      const splitDiffOutput = (stdout: string): string[] => {
+      const splitDiffOutput = (
+        stdout: string,
+        bytes: Buffer
+      ): { fields: string[]; lossyFields?: ReadonlySet<number> } => {
         const fields = splitNullSeparatedFields(stdout);
         if (isRootCommit) fields.shift();
-        return fields;
+        if (isStash || !stdout.includes(UTF8_REPLACEMENT_CHARACTER)) return { fields };
+
+        // NUL separators survive decoding. Compare each suspect field to its original bytes.
+        const lossyFields = new Set<number>();
+        let start = isRootCommit ? bytes.indexOf(0) + 1 : 0;
+        for (let i = 0; i < fields.length; i++) {
+          const field = fields[i];
+          const nextNul = bytes.indexOf(0, start);
+          const end = nextNul === -1 ? bytes.length : nextNul;
+          if (
+            field.includes(UTF8_REPLACEMENT_CHARACTER) &&
+            !Buffer.from(field).equals(bytes.subarray(start, end))
+          ) {
+            lossyFields.add(i);
+          }
+          start = end + 1;
+        }
+        return { fields, lossyFields };
       };
-      const [details, nameStatusFields, numStatFields] = await Promise.all([
+      const [details, nameStatus, numStat] = await Promise.all([
         this.spawnGit<GitCommitDetails | null>(
           [
             "show",
@@ -777,19 +798,26 @@ export class DataSource {
           },
           null
         ),
-        this.spawnGit<string[]>(nameStatusArgs, repo, splitDiffOutput, []),
-        this.spawnGit<string[]>(numStatArgs, repo, splitDiffOutput, [])
+        this.spawnGit(nameStatusArgs, repo, splitDiffOutput, { fields: [] }),
+        this.spawnGit(numStatArgs, repo, splitDiffOutput, { fields: [] })
       ]);
 
       if (details === null) return null;
 
       const excludedImagePaths = isStash ? undefined : new Set<string>();
       const fileLookup = this.parseNameStatusRecords(
-        nameStatusFields,
+        nameStatus.fields,
         details.fileChanges,
-        excludedImagePaths
+        excludedImagePaths,
+        nameStatus.lossyFields
       );
-      this.applyNumStatRecords(numStatFields, fileLookup, details.fileChanges, excludedImagePaths);
+      this.applyNumStatRecords(
+        numStat.fields,
+        fileLookup,
+        details.fileChanges,
+        excludedImagePaths,
+        numStat.lossyFields
+      );
       return details;
     } catch {
       return null;
@@ -2749,7 +2777,8 @@ export class DataSource {
   private parseNameStatusRecords(
     nameStatusFields: string[],
     fileChanges: GitFileChange[],
-    excludedImagePaths?: Set<string>
+    excludedImagePaths?: Set<string>,
+    lossyFields?: ReadonlySet<number>
   ): { [file: string]: number } {
     const fileLookup: { [file: string]: number } = {};
     let ns = 0;
@@ -2766,7 +2795,9 @@ export class DataSource {
         excludedImagePaths !== undefined &&
         (typeof fileLookup[newFilePath] === "number" ||
           rawOldPath !== oldFilePath ||
-          rawNewPath !== newFilePath)
+          rawNewPath !== newFilePath ||
+          lossyFields?.has(ns + 1) ||
+          (isRename && lossyFields?.has(ns + 2)))
       ) {
         excludedImagePaths.add(newFilePath);
       }
@@ -2852,7 +2883,8 @@ export class DataSource {
     numStatFields: string[],
     fileLookup: { [file: string]: number },
     fileChanges: GitFileChange[],
-    excludedImagePaths?: ReadonlySet<string>
+    excludedImagePaths?: ReadonlySet<string>,
+    lossyFields?: ReadonlySet<number>
   ) {
     const binaryCount = "-";
     let ni = 0;
@@ -2873,6 +2905,9 @@ export class DataSource {
       const rawOldPath = isRenameRecord ? (numStatFields[ni + 1] ?? "") : rawPath;
       const rawNewPath = isRenameRecord ? (numStatFields[ni + 2] ?? "") : rawPath;
       const filePath = getPathFromStr(rawNewPath);
+      const hasLossyPath =
+        lossyFields?.has(ni) ||
+        (isRenameRecord && (lossyFields?.has(ni + 1) || lossyFields?.has(ni + 2)));
       ni += isRenameRecord ? 3 : 1;
 
       const idx = fileLookup[filePath];
@@ -2883,6 +2918,7 @@ export class DataSource {
 
       if (excludedImagePaths === undefined || excludedImagePaths.has(filePath)) continue;
       const matchesPaths =
+        !hasLossyPath &&
         isRenameRecord === (fileChange.type === "R") &&
         rawOldPath !== "" &&
         rawNewPath !== "" &&
@@ -2931,12 +2967,12 @@ export class DataSource {
   private async spawnGit<T>(
     args: string[],
     repo: string,
-    successValue: { (stdout: string): T },
+    successValue: { (stdout: string, stdoutBytes: Buffer): T },
     errorValue: T,
     signal?: AbortSignal
   ): Promise<T> {
     const result = await this.spawnGitProcess(args, repo, signal);
-    return successfulGitRead(result) ? successValue(result.stdout) : errorValue;
+    return successfulGitRead(result) ? successValue(result.stdout, result.stdoutBytes) : errorValue;
   }
 
   private spawnGitChild(args: string[], repo: string) {
@@ -2981,6 +3017,7 @@ export class DataSource {
             kind: "exit",
             code,
             stdout: signal === undefined ? bytes.toString() : strictUtf8.decode(bytes),
+            stdoutBytes: bytes,
             stderr: Buffer.concat(stderrChunks).toString()
           });
         } catch (error) {
