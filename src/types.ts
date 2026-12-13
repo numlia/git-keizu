@@ -836,6 +836,7 @@ export interface RequestViewDiff {
   newFilePath: string;
   type: GitFileChangeType;
   compareWithHash?: string;
+  image?: true;
 }
 export interface ResponseViewDiff {
   command: "viewDiff";
