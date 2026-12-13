@@ -2,19 +2,19 @@
 
 > Source: `web/main.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-05T12:56:46Z
+> Generated: 2026-12-13T06:44:27Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 21
-> Total Sections: 75
-> Total Cases: 531
+> Total Sections: 76
+> Total Cases: 536
 
 ## Shards
 
 | Shard File                      | Responsibility         | Sections | Cases | Last Updated |
 | ------------------------------- | ---------------------- | -------- | ----- | ------------ |
 | 01-rendering-01.md              | rendering              | 7        | 35    | 2026-03-05   |
-| 01-rendering-02.md              | rendering              | 0        | 0     | 2026-09-13   |
+| 01-rendering-02.md              | rendering              | 0        | 0     | 2026-09-24   |
 | 01-rendering-03.md              | rendering              | 3        | 40    | 2026-10-17   |
 | 02-context-menu-01.md           | context-menu           | 5        | 40    | 2026-07-04   |
 | 02-context-menu-02.md           | context-menu           | 0        | 0     | 2026-09-25   |
@@ -23,7 +23,7 @@
 | 04-keyboard-selection-02.md     | keyboard-selection     | 0        | 0     | 2026-09-28   |
 | 05-state-response-01.md         | state-response         | 10       | 38    | 2026-05-10   |
 | 05-state-response-02.md         | state-response         | 6        | 39    | 2026-10-27   |
-| 06-file-actions-01.md           | file-actions           | 3        | 34    | 2026-09-13   |
+| 06-file-actions-01.md           | file-actions           | 4        | 39    | 2026-12-13   |
 | 07-load-count-01.md             | load-count             | 4        | 23    | 2026-11-23   |
 | 08-request-queue-01.md          | request-queue          | 3        | 21    | 2026-09-29   |
 | 09-branch-cleanup-01.md         | branch-cleanup         | 2        | 12    | 2026-10-27   |
@@ -74,6 +74,7 @@
 | Feature 061-07 (saved working-tree comparisons)                      | 03-compare-find-01.md                                            |
 | Feature 062-01 (PR #114 follow-up)                                   | 05-state-response-02.md, 09-branch-cleanup-01.md                 |
 | Feature 063-01 (worktree file history)                               | 10-file-history-02.md                                            |
+| Feature 064-02 (historical image preview)                            | 06-file-actions-01.md                                            |
 | フェーズ2 修正 M12 (author-dropdown-merge-options)                   | 05-state-response-02.md                                          |
 | フェーズ2 修正 M12 (author-dropdown-unconditional-rebuild)           | 05-state-response-02.md                                          |
 | フェーズ3 修正 L15 (avatar-raw-email-compare)                        | 05-state-response-02.md                                          |

@@ -183,3 +183,51 @@ A fix that applies the existing `isRefNameSafe(newName)` to the new branch name 
 Numeric boundaries (0 / minimum / maximum / +/-1) are out of scope because the spec has no boundary checks on the value range of additions/deletions; the meaningful boundaries are covered by a path with a TAB (TC-224/TC-225), a lone hyphen (TC-229) and the empty rename path (TC-226).
 
 **Failure/normal ratio (smoke detector)**: 3 normal cases (TC-223, TC-226, TC-230), 7 failure cases (TC-221, TC-222, TC-224, TC-225, TC-227, TC-228, TC-229), ratio 2.3.
+
+## S63: commitDetails() retains exact binary numstat evidence
+
+> Origin: Feature 064-02 (historical image preview)
+> Added: 2026-12-13
+> Status: active
+> Supersedes: -
+
+**Signature**: `commitDetails(repo: string, commitHash: string, hasParents: boolean, isStash: boolean): Promise<GitCommitDetails | null>`
+**Target Path**: `src/dataSource.ts` (`commitDetails`)
+**Test File**: [`tests/src/dataSource.test.ts`](../../../../../tests/src/dataSource.test.ts)
+
+| Case ID | Input / Precondition                                                                                                                                                                          | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                                                               | Notes                                                                        |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| TC-442  | Feed exact NUL-delimited name-status and literal `-/-` numstat records for M, A, root A and D, including the root output's leading commit hash.                                               | Normal - exact single-path record                                          | The matching row has the expected type and paths, two null counts and its own `binaryNumstat: true` property.                                                                                                                                 | I. Exercise public normal and root commit details.                           |
+| TC-443  | Pair an R name-status record with a binary numstat record in the empty-path plus two NUL-delimited paths form. Include spaces, a literal tab, `#` and `%` in the names.                       | Normal - exact rename pair                                                 | The R row preserves the exact old and new paths in order, with two null counts and its own `binaryNumstat: true` property.                                                                                                                    | I. Assert the full row including both path strings.                          |
+| TC-444  | Supply missing or unmatched numstat, malformed count fields, or a mixed numeric/`-` pair.                                                                                                     | Type - missing or inexact evidence                                         | The row has no own `binaryNumstat` property. Missing or unmatched counts stay null. Malformed and mixed records retain each legacy parsed count, including a valid number on either side.                                                     | I. Assert each count and property absence without coercion.                  |
+| TC-445  | Supply an exact `0/0` or `3/0` record for a `.png` path.                                                                                                                                      | Boundary - numeric counts including zero                                   | The row retains the exact numeric pair and has no own `binaryNumstat` property.                                                                                                                                                               | I. Include the textual pointer-shaped pair.                                  |
+| TC-446  | Supply exact binary numstat to stash, working-tree and comparison details.                                                                                                                    | Validation - caller outside normal commit details                          | Each caller preserves the row's type, paths and null counts. The row has no own `binaryNumstat` property.                                                                                                                                     | I. Comparison TC-204 remains a regression.                                   |
+| TC-447  | Supply a rename triple with the correct destination and wrong old path, a binary single-path record for a rename or triple-form record for a single-path row, or an incomplete rename triple. | Validation - wrong identity or record form                                 | The affected row has no own `binaryNumstat` property.                                                                                                                                                                                         | I. Keep the destination fixed when varying the old path.                     |
+| TC-448  | Use a path changed by normalization, colliding destinations `pics\a.png` and `pics/a.png` in both orders, or invalid UTF-8 in either Git stream. Include an exact binary neighbor.            | Validation - lossy or colliding path                                       | Every affected row lacks its own `binaryNumstat` property, including the collision's unchanged spelling. The neighbor still has two null counts and its own `binaryNumstat: true`. Displayed paths and legacy counts follow existing parsing. | I. Vary old and new path loss independently and check both collision orders. |
+
+### Test mapping
+
+Use `setupSpawnForCommitDetails` from S39 and the existing root, stash, working-tree and comparison fixtures. Map each fixture to its case ID in this section. Keep TC-204 as a comparison regression.
+
+For TC-448 byte fixtures, feed Buffers to normal and root commit details. Vary each rename path independently in each stream. Use a literal U+FFFD in the exact neighbor to distinguish valid UTF-8 from a replacement produced by decoding.
+
+## S64: Raw historical image blob reads
+
+> Origin: Feature 064-02 (historical image preview)
+> Added: 2026-12-13
+> Status: active
+> Supersedes: -
+
+**Signature**: `readHistoricalBlob(repo: string, ref: string, filePath: string): Promise<Buffer>` / `historicalBlobSize(repo: string, ref: string, filePath: string): Promise<number>`
+**Target Path**: `src/dataSource.ts`
+**Test File**: [`tests/src/dataSource.git.test.ts`](../../../../../tests/src/dataSource.git.test.ts)
+
+Historical image resources read committed blobs with `git cat-file` without decoding stdout as UTF-8 or invoking a diff driver's text conversion. Size queries use `cat-file -s`; byte reads use `cat-file blob`. Neither operation touches the working tree.
+
+| Case ID | Input / Precondition                                                                                                                                                                   | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                                                           | Notes                                                                                                    |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| TC-870  | Commit two non-UTF8 zero-containing versions of `pics/old #%.JPG`, enable a benign textconv driver whose `--textconv` patch differs, dirty the working file, then read both revisions. | Normal - exact raw bytes through real Git                                  | The textconv and binary diff output differ, while `readHistoricalBlob` returns the exact parent and selected buffers. Sizes match the committed byte lengths. A missing blob rejects, and working-tree bytes and status remain unchanged. | I. Use a real repository and `git hash-object` as the converter. Do not require UTF-8 valid image bytes. |
+
+### Test mapping
+
+Use the real-repository fixture in `tests/src/dataSource.git.test.ts`. Configure the converter locally inside the disposable repository, pass the special path as one spawn argument and compare buffers by content rather than UTF-8 text. Provider-side validation belongs to [historicalImageFileSystem S1](../historicalImageFileSystem-test.md#s1-stateless-raw-historical-image-resources).

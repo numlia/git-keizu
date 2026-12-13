@@ -2664,3 +2664,70 @@ describe("getFileHistory against real repositories (S50)", () => {
     ]);
   });
 });
+
+// @see docs/testing/perspectives/src/dataSource-test/04-spawn-refname-diff-01.md (S64)
+describe("historical image blobs against a real repository", () => {
+  let fixture: GitFixture;
+  let ds: DataSource;
+
+  beforeEach(async () => {
+    fixture = await createFixture();
+    ds = new DataSource();
+  });
+
+  afterEach(async () => {
+    await fs.rm(fixture.root, { recursive: true, force: true });
+  });
+
+  // Case: TC-870
+  it("reads exact raw parent and selected bytes despite a textconv driver", async () => {
+    const filePath = "pics/old #%.JPG";
+    const parentBytes = Buffer.concat([
+      Buffer.from([0, 1, 2, 255, 254]),
+      Buffer.from("parent #%\0bytes", "utf8")
+    ]);
+    const selectedBytes = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 0, 255]),
+      Buffer.from("selected #%\0bytes", "utf8")
+    ]);
+    await fs.mkdir(path.join(fixture.repo, "pics"));
+    await fs.writeFile(path.join(fixture.repo, ".gitattributes"), `pics/*.JPG diff=review\n`);
+    await fs.writeFile(path.join(fixture.repo, filePath), parentBytes);
+    git(fixture.repo, ["add", ".gitattributes", filePath]);
+    git(fixture.repo, ["commit", "-m", "parent image"]);
+    const parentHash = git(fixture.repo, ["rev-parse", "HEAD"]);
+    await fs.writeFile(path.join(fixture.repo, filePath), selectedBytes);
+    git(fixture.repo, ["add", filePath]);
+    git(fixture.repo, ["commit", "-m", "selected image"]);
+    const selectedHash = git(fixture.repo, ["rev-parse", "HEAD"]);
+    git(fixture.repo, ["config", "diff.review.textconv", "git hash-object"]);
+
+    const diffArgs = [`${selectedHash}^`, selectedHash, "--", filePath];
+    const withoutTextconv = git(fixture.repo, ["diff", "--no-textconv", ...diffArgs]);
+    const withTextconv = git(fixture.repo, ["diff", "--textconv", ...diffArgs]);
+    expect(withoutTextconv).toContain("Binary files");
+    expect(withTextconv).not.toBe(withoutTextconv);
+    expect(withTextconv).toContain("@@");
+
+    const dirtyBytes = Buffer.concat([selectedBytes, Buffer.from([0])]);
+    await fs.writeFile(path.join(fixture.repo, filePath), dirtyBytes);
+    const statusBefore = git(fixture.repo, ["status", "--porcelain"]);
+    const worktreeBefore = await fs.readFile(path.join(fixture.repo, filePath));
+
+    const parentRead = await ds.readHistoricalBlob(fixture.repo, `${selectedHash}^`, filePath);
+    const selectedRead = await ds.readHistoricalBlob(fixture.repo, selectedHash, filePath);
+    expect(parentRead.equals(parentBytes)).toBe(true);
+    expect(selectedRead.equals(selectedBytes)).toBe(true);
+    await expect(ds.historicalBlobSize(fixture.repo, parentHash, filePath)).resolves.toBe(
+      parentBytes.length
+    );
+    await expect(ds.historicalBlobSize(fixture.repo, selectedHash, filePath)).resolves.toBe(
+      selectedBytes.length
+    );
+    await expect(
+      ds.readHistoricalBlob(fixture.repo, selectedHash, "pics/missing.png")
+    ).rejects.toThrow();
+    expect(git(fixture.repo, ["status", "--porcelain"])).toBe(statusBefore);
+    expect(await fs.readFile(path.join(fixture.repo, filePath))).toEqual(worktreeBefore);
+  });
+});

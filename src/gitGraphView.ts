@@ -9,6 +9,7 @@ import { getConfig } from "./config";
 import { COMMIT_ORDER_FLAGS, DataSource } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
+import { historicalImageUri } from "./historicalImageFileSystem";
 import { getLocale, loadWebviewMessages, t as hostT } from "./i18n";
 import { isSafeRemoteName } from "./refValidation";
 import { RepoFileWatcher } from "./repoFileWatcher";
@@ -66,6 +67,13 @@ const BRANCH_ALREADY_EXISTS_MESSAGE = "A branch with this name already exists.";
 const INVALID_REMOTE_NAME_MESSAGE = "Invalid remote name.";
 const REMOTE_LOOKUP_FAILED_MESSAGE = "Unable to read the remotes of this repository.";
 const UNREGISTERED_REMOTE_MESSAGE = "The selected remote is not registered in this repository.";
+
+interface GitExtensionExports {
+  enabled: boolean;
+  getAPI(version: 1): {
+    getRepository(uri: vscode.Uri): { rootUri: vscode.Uri } | null;
+  };
+}
 
 function validSearchStart(request: RequestStartHistorySearch): boolean {
   return (
@@ -849,13 +857,16 @@ export class GitKeizuView {
             await this.handleHistorySearch(msg);
             return;
         }
-        if (
-          msg.command !== "copyToClipboard" &&
-          msg.command !== "loadRepos" &&
-          "repo" in msg &&
-          !(msg.repo in this.repoManager.getRepos())
-        ) {
-          return;
+        if (msg.command !== "copyToClipboard" && msg.command !== "loadRepos" && "repo" in msg) {
+          const repos = this.repoManager.getRepos();
+          const isImageDiff = msg.command === "viewDiff" && msg.image === true;
+          const isRegistered = isImageDiff
+            ? Object.prototype.hasOwnProperty.call(repos, msg.repo)
+            : msg.repo in repos;
+          if (!isRegistered) {
+            if (isImageDiff) this.sendMessage({ command: "viewDiff", success: false });
+            return;
+          }
         }
         this.repoFileWatcher.mute();
         try {
@@ -1278,7 +1289,8 @@ export class GitKeizuView {
                   msg.oldFilePath,
                   msg.newFilePath,
                   msg.type,
-                  msg.compareWithHash
+                  msg.compareWithHash,
+                  msg.image
                 )
               });
               break;
@@ -1712,8 +1724,20 @@ export class GitKeizuView {
     oldFilePath: string,
     newFilePath: string,
     type: GitFileChangeType,
-    compareWithHash?: string
+    compareWithHash?: string,
+    image?: true
   ): Promise<boolean> {
+    if (
+      image === true &&
+      (compareWithHash !== undefined ||
+        commitHash === UNCOMMITTED_CHANGES_HASH ||
+        typeof commitHash !== "string" ||
+        !isValidCommitHash(commitHash) ||
+        (type !== "A" && type !== "D" && type !== "M" && type !== "R"))
+    ) {
+      return false;
+    }
+
     const pathComponents = newFilePath.split("/");
     const fileName = pathComponents[pathComponents.length - 1];
 
@@ -1789,6 +1813,54 @@ export class GitKeizuView {
     const title = `${fileName} (${changeDescription})`;
 
     try {
+      if (image === true) {
+        const extension = vscode.extensions.getExtension<GitExtensionExports>("vscode.git");
+        const git = await extension?.activate();
+        if (
+          !git?.enabled ||
+          !Object.prototype.hasOwnProperty.call(this.repoManager.getRepos(), repo)
+        ) {
+          return false;
+        }
+        const api = git.getAPI(1);
+        if (!api) return false;
+
+        const getHistoricalImageUri = (filePath: string, ref: string): vscode.Uri => {
+          const absolutePath = path.join(repo, filePath);
+          const relativePath = path.relative(repo, absolutePath);
+          if (
+            path.isAbsolute(filePath) ||
+            path.isAbsolute(relativePath) ||
+            relativePath === "" ||
+            relativePath === ".." ||
+            relativePath.startsWith(`..${path.sep}`)
+          ) {
+            throw new Error("The historical file path is outside the repository.");
+          }
+          const uri = vscode.Uri.file(absolutePath);
+          const repository = api.getRepository(uri);
+          if (!repository || path.relative(repo, repository.rootUri.fsPath) !== "") {
+            throw new Error("The Git extension did not resolve the requested repository.");
+          }
+          return historicalImageUri(repo, ref, filePath);
+        };
+
+        if (type === "A" || type === "D") {
+          const uri =
+            type === "A"
+              ? getHistoricalImageUri(newFilePath, commitHash)
+              : getHistoricalImageUri(oldFilePath, `${commitHash}^`);
+          await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
+        } else {
+          const leftUri = getHistoricalImageUri(oldFilePath, `${commitHash}^`);
+          const rightUri = getHistoricalImageUri(newFilePath, commitHash);
+          await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, title, {
+            preview: true
+          });
+        }
+        return true;
+      }
+
       await vscode.commands.executeCommand(
         "vscode.diff",
         encodeDiffDocUri(repo, oldFilePath, `${commitHash}^`),

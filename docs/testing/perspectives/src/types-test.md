@@ -505,3 +505,18 @@ Use the same full-hash membership set for each constructed graph row.
 | TC-128  | Pass the synthetic uncommitted row with its own identifier in the set.            | Validation - uncommitted row      | The predicate returns false.                                            | `excludes the uncommitted row even on membership`      |
 | TC-129  | Pass ordinary and detached pinned real commits whose full hashes are members.     | Normal - real row                 | The predicate returns true for both.                                    | `accepts ordinary and pinned members`                  |
 | TC-130  | Pass a real row whose full hash is absent, including a shared abbreviated prefix. | Boundary - exact membership       | The predicate returns false for both the nonmember and prefix-only set. | `requires exact full hash membership`                  |
+
+## S12: Shared historical image suffix predicate
+
+> Origin: Feature 064-02 (historical image preview)
+> Added: 2026-12-13
+> Status: active
+> Supersedes: -
+> Signature: `isHistoricalImagePath(filePath: string): boolean`
+> Target Path: `src/types.ts`
+> Test File: `tests/src/types.test.ts`
+
+| Case ID | Input / Precondition                                                                                                                                            | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result           | Notes                                                                                   |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| TC-131  | Evaluate each final suffix `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp` and `.ico`, including ASCII case variance and a path containing space, `#` and `%`. | Normal - supported suffix                                                  | Every path returns true.  | The same predicate serves row classification, URI construction and provider validation. |
+| TC-132  | Evaluate `.svg`, `.png.txt`, a nested path whose final suffix is not an image and a name with no suffix.                                                        | Validation - unsupported or non-final suffix                               | Every path returns false. | No content sniffing occurs.                                                             |

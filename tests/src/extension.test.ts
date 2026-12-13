@@ -87,6 +87,7 @@ const mocks = vi.hoisted(() => {
   };
   const repoManagerInstance = {
     dispose: vi.fn(),
+    getRepos: vi.fn(() => ({ "/test/repo": "Test Repo" })),
     label: "repo-manager",
     maxDepthOfRepoSearchChanged: vi.fn()
   };
@@ -95,15 +96,23 @@ const mocks = vi.hoisted(() => {
   const diffDocProviderDispose = vi.fn();
   const savedDiffsInstance = createDisposable("saved-files");
   const savedDiffsRegistration = createDisposable("saved-file-registration");
+  const historicalImagesInstance = createDisposable("historical-images");
+  const historicalImagesRegistration = createDisposable("historical-image-registration");
   const SavedDiffFileSystemMock = Object.assign(
     vi.fn(function () {
       return savedDiffsInstance;
     }),
     { scheme: "git-keizu-saved" }
   );
+  const HistoricalImageFileSystemMock = Object.assign(
+    vi.fn(function () {
+      return historicalImagesInstance;
+    }),
+    { scheme: "git-keizu-image" }
+  );
   const registerFileSystemProvider = vi.fn(
-    (_scheme: string, _provider: typeof savedDiffsInstance, _options: object) =>
-      savedDiffsRegistration
+    (scheme: string, _provider: typeof savedDiffsInstance, _options: object) =>
+      scheme === "git-keizu-saved" ? savedDiffsRegistration : historicalImagesRegistration
   );
   const createOutputChannel = vi.fn(() => outputChannel);
   const registerCommand = vi.fn(
@@ -194,6 +203,7 @@ const mocks = vi.hoisted(() => {
     DataSourceMock,
     DiffDocProviderMock,
     ExtensionStateMock,
+    HistoricalImageFileSystemMock,
     MockUri,
     RepoManagerMock,
     SavedDiffFileSystemMock,
@@ -213,6 +223,8 @@ const mocks = vi.hoisted(() => {
     diffDocProviderScheme,
     extensionStateInstance,
     gitKeizuViewModule,
+    historicalImagesInstance,
+    historicalImagesRegistration,
     notifyShowRecentActionsChanged,
     notifyWorktreePathChanged,
     onDidChangeConfiguration,
@@ -279,6 +291,10 @@ vi.mock("../../src/extensionState", () => ({
 }));
 
 vi.mock("../../src/gitGraphView", () => mocks.gitKeizuViewModule);
+
+vi.mock("../../src/historicalImageFileSystem", () => ({
+  HistoricalImageFileSystem: mocks.HistoricalImageFileSystemMock
+}));
 
 vi.mock("../../src/repoManager", () => ({
   RepoManager: mocks.RepoManagerMock
@@ -480,6 +496,8 @@ function resetMockState(): void {
   mocks.avatarManagerInstance.dispose.mockReset();
   mocks.statusBarItemInstance.refresh.mockReset();
   mocks.repoManagerInstance.dispose.mockReset();
+  mocks.repoManagerInstance.getRepos.mockReset();
+  mocks.repoManagerInstance.getRepos.mockReturnValue({ "/test/repo": "Test Repo" });
   mocks.repoManagerInstance.maxDepthOfRepoSearchChanged.mockReset();
   mocks.diffDocProviderInstance.current = null;
   mocks.diffDocProviderConstruct.mockReset();
@@ -604,7 +622,12 @@ describe("extension", () => {
           getDiffDocProviderInstance()
         );
         expect(mocks.SavedDiffFileSystemMock).toHaveBeenCalledTimes(ONE_CALL);
-        expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(ONE_CALL);
+        expect(mocks.HistoricalImageFileSystemMock).toHaveBeenCalledTimes(ONE_CALL);
+        expect(mocks.HistoricalImageFileSystemMock).toHaveBeenCalledWith(
+          mocks.dataSourceInstance,
+          expect.any(Function)
+        );
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(2);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledWith(expect.any(Function));
         expect(context.subscriptions.push).toHaveBeenCalledTimes(ONE_CALL);
@@ -618,6 +641,8 @@ describe("extension", () => {
           getTextDocumentDisposable(),
           mocks.savedDiffsInstance,
           mocks.savedDiffsRegistration,
+          mocks.historicalImagesInstance,
+          mocks.historicalImagesRegistration,
           getConfigurationDisposable(),
           mocks.avatarManagerInstance,
           mocks.repoManagerInstance
@@ -678,7 +703,7 @@ describe("extension", () => {
         // Then: the same Error and message are propagated and the activation log is never written
         expect(mocks.registerCommand).toHaveBeenCalledTimes(REGISTERED_COMMANDS.length);
         expect(mocks.registerTextDocumentContentProvider).toHaveBeenCalledTimes(ONE_CALL);
-        expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(ONE_CALL);
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledTimes(2);
         expect(mocks.onDidChangeConfiguration).toHaveBeenCalledTimes(ONE_CALL);
         expect(pushMock).toHaveBeenCalledTimes(ONE_CALL);
         expect(mocks.outputChannel.appendLine).not.toHaveBeenCalled();
@@ -813,7 +838,7 @@ describe("extension", () => {
       // Case: TC-041
       it("registers read-only saved files and disposes both the registration and provider", async () => {
         const context = await activateExtension();
-        expect(mocks.registerFileSystemProvider).toHaveBeenCalledExactlyOnceWith(
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledWith(
           "git-keizu-saved",
           mocks.savedDiffsInstance,
           { isReadonly: true, isCaseSensitive: true }
@@ -824,6 +849,28 @@ describe("extension", () => {
         for (const subscription of subscriptions) subscription.dispose();
         expect(mocks.savedDiffsInstance.dispose).toHaveBeenCalledOnce();
         expect(mocks.savedDiffsRegistration.dispose).toHaveBeenCalledOnce();
+      });
+
+      // Case: TC-051
+      it("registers read-only historical images and disposes both the registration and provider", async () => {
+        const context = await activateExtension();
+        expect(mocks.registerFileSystemProvider).toHaveBeenCalledWith(
+          "git-keizu-image",
+          mocks.historicalImagesInstance,
+          { isReadonly: true, isCaseSensitive: true }
+        );
+        const isRegistered = mocks.HistoricalImageFileSystemMock.mock.calls[0][1] as (
+          repo: string
+        ) => boolean;
+        expect(isRegistered("/test/repo")).toBe(true);
+        expect(isRegistered("/test/other")).toBe(false);
+        expect(mocks.repoManagerInstance.getRepos).toHaveBeenCalledTimes(2);
+        const subscriptions = getPushedSubscriptions(context) as vscode.Disposable[];
+        expect(subscriptions).toContain(mocks.historicalImagesInstance);
+        expect(subscriptions).toContain(mocks.historicalImagesRegistration);
+        for (const subscription of subscriptions) subscription.dispose();
+        expect(mocks.historicalImagesInstance.dispose).toHaveBeenCalledOnce();
+        expect(mocks.historicalImagesRegistration.dispose).toHaveBeenCalledOnce();
       });
     });
 
@@ -1368,6 +1415,18 @@ describe("native file history menus", () => {
     }
   });
 });
+
+// @see docs/testing/perspectives/package.json-test.md
+describe("historical image filesystem activation", () => {
+  // Case: TC-875
+  it("activates the extension for reopened git-keizu-image resources", () => {
+    const manifest = JSON.parse(readFileSync("package.json", "utf8")) as {
+      activationEvents: string[];
+    };
+    expect(manifest.activationEvents).toContain("onFileSystem:git-keizu-image");
+  });
+});
+
 // @see docs/testing/perspectives/src/extension-test.md
 describe("file history command resources", () => {
   const active = vscode.Uri.file("/repo/active");

@@ -20,7 +20,9 @@ const mocks = vi.hoisted(() => ({
   getCommits: vi.fn(),
   getNextHistoryPage: vi.fn(),
   executeCommand: vi.fn(),
+  getExtension: vi.fn(),
   encodeDiffDocUri: vi.fn(),
+  historicalImageUri: vi.fn(),
   captureSavedFile: vi.fn(),
   releaseSavedFile: vi.fn(),
   mute: vi.fn(),
@@ -115,6 +117,7 @@ vi.mock("vscode", () => ({
   ExtensionKind: { Workspace: 2 },
   ViewColumn: { One: 1 },
   commands: { executeCommand: mocks.executeCommand },
+  extensions: { getExtension: mocks.getExtension },
   workspace: {
     onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
     onDidChangeConfiguration: vi.fn(
@@ -193,6 +196,10 @@ vi.mock("../../src/diffDocProvider", () => ({
   encodeDiffDocUri: mocks.encodeDiffDocUri
 }));
 
+vi.mock("../../src/historicalImageFileSystem", () => ({
+  historicalImageUri: mocks.historicalImageUri
+}));
+
 vi.mock("../../src/utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/utils")>()),
   abbrevCommit: vi.fn((h: string) => h.substring(0, 8)),
@@ -214,7 +221,7 @@ import { GitKeizuView } from "../../src/gitGraphView";
 import { RepoManager } from "../../src/repoManager";
 import type { SavedDiffFileSystem } from "../../src/savedDiffFileSystem";
 import type { StatusBarItem } from "../../src/statusBarItem";
-import { UNCOMMITTED_CHANGES_HASH } from "../../src/types";
+import { type RequestViewDiff, UNCOMMITTED_CHANGES_HASH } from "../../src/types";
 import { windowsDriveDirectories } from "../../src/worktreePath";
 
 const TEST_REPO = "/test/repo";
@@ -4061,6 +4068,8 @@ describe("GitKeizuView viewState commitOrdering / loadCommits handler (S14)", ()
 // @see docs/testing/perspectives/src/gitGraphView-test/01-message-routing-02.md
 describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
   const selectedHash = "def4567890abcdef1234567890abcdef12345678";
+  const getBranches = vi.fn();
+  const setLastActiveRepo = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -4076,13 +4085,15 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
     );
 
     const mockDataSource = {
-      resolveRefToHash: mocks.resolveRefToHash
+      resolveRefToHash: mocks.resolveRefToHash,
+      getBranches,
+      getRepositoryStateWatchPaths: vi.fn().mockResolvedValue([])
     } as unknown as DataSource;
     const mockExtensionState = {
       getLastActiveRepo: vi.fn(() => null),
       isAvatarStorageAvailable: vi.fn(() => false),
       waitForAvatarStorage: vi.fn().mockResolvedValue(undefined),
-      setLastActiveRepo: vi.fn()
+      setLastActiveRepo
     } as unknown as ExtensionState;
     const mockAvatarManager = {
       registerView: vi.fn(),
@@ -4290,6 +4301,392 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
       command: "viewDiff",
       success: false
     });
+  });
+
+  // @see docs/testing/perspectives/src/gitGraphView-test/01-message-routing-02.md (S50)
+  describe("historical image requests", () => {
+    const otherRepo = "/test/other-repo";
+    const request = {
+      command: "viewDiff",
+      image: true,
+      repo: TEST_REPO,
+      commitHash: selectedHash,
+      oldFilePath: "pics/old #.JPG",
+      newFilePath: "pics/new%.jpeg",
+      type: "R"
+    } satisfies RequestViewDiff;
+    const left = { scheme: "git", path: "/parent-image" };
+    const right = { scheme: "git", path: "/selected-image" };
+    const preview = { preview: true };
+    const renameCommand = ["vscode.diff", left, right, "new%.jpeg (def45678^ ↔ def45678)", preview];
+    const ok = { command: "viewDiff", success: true };
+    const failure = { command: "viewDiff", success: false };
+    const getRepository = vi.fn();
+    const getAPI = vi.fn(() => ({ getRepository }));
+    const git = { enabled: true, getAPI };
+    const activate = vi.fn<() => Promise<typeof git>>();
+
+    function route(overrides: Partial<RequestViewDiff> = {}) {
+      return mocks.messageHandler.current!({ ...request, ...overrides });
+    }
+
+    function deferActivation() {
+      let resolve!: (gitExtension: typeof git) => void;
+      const pending = new Promise<typeof git>((done) => {
+        resolve = done;
+      });
+      activate.mockReturnValueOnce(pending);
+      return () => resolve(git);
+    }
+
+    function expectNoTextFallback() {
+      expect(mocks.encodeDiffDocUri).not.toHaveBeenCalled();
+      expect(mocks.captureSavedFile).not.toHaveBeenCalled();
+      expect(mocks.resolveRefToHash).not.toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      getRepository.mockReset().mockReturnValue({ rootUri: { fsPath: TEST_REPO } });
+      mocks.historicalImageUri.mockReset();
+      getAPI.mockClear();
+      activate.mockReset().mockResolvedValue(git);
+      mocks.getExtension.mockReset().mockReturnValue({ activate });
+    });
+
+    afterEach(() => {
+      mocks.getExtension.mockReset();
+    });
+
+    // Case: TC-451
+    it("keeps both rename operands in the requested repo when selection changes during activation", async () => {
+      const resumeActivation = deferActivation();
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.getRepos.mockReturnValue({ [TEST_REPO]: "Test Repo", [otherRepo]: "Other Repo" });
+      getBranches.mockResolvedValue({ branches: [], head: null, error: false });
+      const panel = vi.mocked(vscode.window.createWebviewPanel).mock.results.at(-1)!.value;
+      await vi.waitFor(() => expect(panel.webview.html).toContain("var viewState"));
+      const { viewId } = JSON.parse(panel.webview.html.match(/var viewState = (.+?);/)![1]);
+
+      const pending = route();
+      expect(mocks.getExtension).toHaveBeenCalledExactlyOnceWith("vscode.git");
+      expect(activate).toHaveBeenCalledTimes(1);
+      expect(mocks.executeCommand).not.toHaveBeenCalled();
+      expect(sentMessages("viewDiff")).toStrictEqual([]);
+
+      await mocks.messageHandler.current!({
+        command: "loadBranches",
+        repo: otherRepo,
+        viewId,
+        selectionGeneration: 1,
+        requestId: 1,
+        showRemoteBranches: true,
+        hard: true
+      });
+      expect(setLastActiveRepo).toHaveBeenCalledExactlyOnceWith(otherRepo);
+      resumeActivation();
+      await pending;
+
+      const oldUri = expect.objectContaining({ fsPath: `${TEST_REPO}/pics/old #.JPG` });
+      const newUri = expect.objectContaining({ fsPath: `${TEST_REPO}/pics/new%.jpeg` });
+      expect(getAPI).toHaveBeenCalledExactlyOnceWith(1);
+      expect(getRepository.mock.calls).toStrictEqual([[oldUri], [newUri]]);
+      expect(mocks.historicalImageUri.mock.calls).toStrictEqual([
+        [TEST_REPO, `${selectedHash}^`, "pics/old #.JPG"],
+        [TEST_REPO, selectedHash, "pics/new%.jpeg"]
+      ]);
+      expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand]);
+      expect(mocks.executeCommand.mock.calls[0][1]).toBe(left);
+      expect(mocks.executeCommand.mock.calls[0][2]).toBe(right);
+      expect(sentMessages("viewDiff")).toStrictEqual([ok]);
+      expectNoTextFallback();
+    });
+
+    // Case: TC-451
+    it("uses the first parent of a merge for the left operand of an image modification", async () => {
+      const mergeHash = "6446aa29853e8715b43fddb95b8f69c648cc719b";
+      const filePath = "pics/merge.png";
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+
+      await route({
+        commitHash: mergeHash,
+        type: "M",
+        oldFilePath: filePath,
+        newFilePath: filePath
+      });
+
+      expect(mocks.historicalImageUri.mock.calls).toStrictEqual([
+        [TEST_REPO, `${mergeHash}^`, filePath],
+        [TEST_REPO, mergeHash, filePath]
+      ]);
+      expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
+        "vscode.diff",
+        left,
+        right,
+        "merge.png (6446aa29^ ↔ 6446aa29)",
+        preview
+      );
+      expect(sentMessages("viewDiff")).toStrictEqual([ok]);
+      expectNoTextFallback();
+    });
+
+    it.each([
+      // Case: TC-452. A parent lookup at the same path would address a directory.
+      {
+        label: "addition replacing a parent directory",
+        type: "A",
+        commitHash: selectedHash,
+        oldFilePath: "pics/replaced.png",
+        newFilePath: "pics/replaced.png",
+        filePath: "pics/replaced.png",
+        ref: selectedHash
+      },
+      // Case: TC-452
+      {
+        label: "root addition",
+        type: "A",
+        commitHash: "abc123",
+        oldFilePath: "pics/absent.png",
+        newFilePath: "pics/root.png",
+        filePath: "pics/root.png",
+        ref: "abc123"
+      },
+      // Case: TC-453
+      {
+        label: "deletion",
+        type: "D",
+        commitHash: selectedHash,
+        oldFilePath: "pics/deleted.png",
+        newFilePath: "pics/absent.png",
+        filePath: "pics/deleted.png",
+        ref: `${selectedHash}^`
+      }
+    ] as const)(
+      "opens only the existing side for a $label",
+      async ({ label, filePath, ref, ...change }) => {
+        const onlyUri = { scheme: "git-keizu-image", path: label };
+        mocks.historicalImageUri.mockImplementation((_repo, candidateRef) => {
+          if (candidateRef !== ref) throw new Error("The other side is not an image blob");
+          return onlyUri;
+        });
+
+        await route(change);
+
+        const fileUri = expect.objectContaining({ fsPath: `${TEST_REPO}/${filePath}` });
+        expect(getRepository).toHaveBeenCalledExactlyOnceWith(fileUri);
+        expect(mocks.historicalImageUri).toHaveBeenCalledExactlyOnceWith(TEST_REPO, ref, filePath);
+        expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
+          "vscode.open",
+          onlyUri,
+          preview
+        );
+        expect(sentMessages("viewDiff")).toStrictEqual([ok]);
+        expectNoTextFallback();
+      }
+    );
+
+    // Case: TC-454
+    it.each([
+      {
+        label: "missing built-in Git",
+        arrange: () => mocks.getExtension.mockReturnValueOnce(undefined)
+      },
+      {
+        label: "disabled built-in Git",
+        arrange: () => activate.mockResolvedValueOnce({ ...git, enabled: false })
+      },
+      {
+        label: "rejected activation",
+        arrange: () => activate.mockRejectedValueOnce(new Error("Activation failed"))
+      },
+      {
+        label: "API exception",
+        arrange: () =>
+          getAPI.mockImplementationOnce(() => {
+            throw new Error("Git API unavailable");
+          })
+      },
+      {
+        label: "URI factory failure on the second side",
+        arrange: () =>
+          mocks.historicalImageUri.mockReturnValueOnce(left).mockImplementationOnce(() => {
+            throw new Error("Cannot build selected URI");
+          })
+      },
+      { label: "no repository", arrange: () => getRepository.mockReturnValueOnce(null) },
+      {
+        label: "different repository root",
+        arrange: () => getRepository.mockReturnValueOnce({ rootUri: { fsPath: otherRepo } })
+      }
+    ])("returns one failure before editor dispatch for $label", async ({ arrange }) => {
+      arrange();
+
+      await route();
+
+      expect(mocks.executeCommand).not.toHaveBeenCalled();
+      expect(sentMessages("viewDiff")).toStrictEqual([failure]);
+      expectNoTextFallback();
+    });
+
+    // Case: TC-454
+    it.each(["/absolute.png", "../outside.png"])(
+      "rejects the historical path %s",
+      async (oldFilePath) => {
+        await route({ oldFilePath });
+
+        expect(getRepository).not.toHaveBeenCalled();
+        expect(mocks.historicalImageUri).not.toHaveBeenCalled();
+        expect(mocks.executeCommand).not.toHaveBeenCalled();
+        expect(sentMessages("viewDiff")).toStrictEqual([failure]);
+      }
+    );
+
+    // Case: TC-454
+    it("rejects an image request for a repo removed before dispatch", async () => {
+      mocks.getRepos.mockReturnValue({ [otherRepo]: "Other Repo" });
+
+      await route();
+
+      expect(mocks.getExtension).not.toHaveBeenCalled();
+      expect(mocks.executeCommand).not.toHaveBeenCalled();
+      expect(sentMessages("viewDiff")).toStrictEqual([failure]);
+    });
+
+    // Case: TC-454
+    it("rechecks repo registration after asynchronous activation", async () => {
+      const resumeActivation = deferActivation();
+      const pending = route();
+      expect(activate).toHaveBeenCalledTimes(1);
+      expect(sentMessages("viewDiff")).toStrictEqual([]);
+      mocks.getRepos.mockReturnValue({ [otherRepo]: "Other Repo" });
+
+      resumeActivation();
+      await pending;
+
+      expect(getAPI).not.toHaveBeenCalled();
+      expect(mocks.executeCommand).not.toHaveBeenCalled();
+      expect(sentMessages("viewDiff")).toStrictEqual([failure]);
+    });
+
+    // Case: TC-455
+    it("replies once to an editor rejection and only opens again on fresh activation", async () => {
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.executeCommand.mockRejectedValueOnce(new Error("Image diff unavailable"));
+
+      await route();
+
+      expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand]);
+      expect(sentMessages("viewDiff")).toStrictEqual([failure]);
+      expectNoTextFallback();
+
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      await route();
+
+      expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand, renameCommand]);
+      expect(sentMessages("viewDiff")).toStrictEqual([failure, ok]);
+      expectNoTextFallback();
+    });
+
+    // Case: TC-456. Native decoding is observed separately in Plan §8.
+    it("replies on two-sided command completion without waiting for image decoding", async () => {
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      let resolveCommand!: () => void;
+      mocks.executeCommand.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          resolveCommand = resolve;
+        })
+      );
+
+      const pending = route();
+      await vi.waitFor(() =>
+        expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand])
+      );
+      expect(sentMessages("viewDiff")).toStrictEqual([]);
+      resolveCommand();
+      await pending;
+
+      expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand]);
+      expect(sentMessages("viewDiff")).toStrictEqual([ok]);
+      expectNoTextFallback();
+    });
+
+    // Case: TC-457
+    it.each([
+      { label: "a comparison target", overrides: { compareWithHash: "aabbcc" } },
+      { label: "the uncommitted sentinel", overrides: { commitHash: UNCOMMITTED_CHANGES_HASH } },
+      { label: "an invalid hash", overrides: { commitHash: "invalid-hash" } }
+    ])("rejects explicit image opt-in with $label", async ({ overrides }) => {
+      await route(overrides);
+
+      expect(mocks.getExtension).not.toHaveBeenCalled();
+      expect(mocks.executeCommand).not.toHaveBeenCalled();
+      expect(sentMessages("viewDiff")).toStrictEqual([failure]);
+      expectNoTextFallback();
+    });
+
+    // Case: TC-457
+    it.each([
+      {
+        label: "parent comparison",
+        commitHash: selectedHash,
+        leftRef: `${selectedHash}^`,
+        rightRef: selectedHash,
+        title: "file.txt (def45678^ ↔ def45678)"
+      },
+      {
+        label: "two-commit comparison",
+        commitHash: selectedHash,
+        comparison: "abcdef123456",
+        leftRef: selectedHash,
+        rightRef: "abcdef123456",
+        title: "file.txt (def45678 ↔ abcdef12)"
+      },
+      {
+        label: "uncommitted diff",
+        commitHash: UNCOMMITTED_CHANGES_HASH,
+        leftRef: "abc012",
+        rightRef: null,
+        title: "file.txt (Uncommitted - Modified)"
+      }
+    ])(
+      "keeps the ordinary route for $label when the image flag is absent",
+      async ({ commitHash, comparison, leftRef, rightRef, title }) => {
+        const filePath = "pics/file.txt";
+        const leftTextUri = { scheme: "git-keizu", path: "/left-text" };
+        const rightTextUri = { scheme: "git-keizu", path: "/right-text" };
+        mocks.encodeDiffDocUri.mockReturnValueOnce(leftTextUri).mockReturnValue(rightTextUri);
+        if (rightRef === null) mocks.resolveRefToHash.mockResolvedValueOnce("abc012");
+
+        await mocks.messageHandler.current!({
+          command: "viewDiff",
+          repo: TEST_REPO,
+          commitHash,
+          oldFilePath: filePath,
+          newFilePath: filePath,
+          type: "M",
+          ...(comparison === undefined ? {} : { compareWithHash: comparison })
+        });
+
+        expect(mocks.getExtension).not.toHaveBeenCalled();
+        expect(mocks.encodeDiffDocUri.mock.calls).toStrictEqual(
+          rightRef === null
+            ? [[TEST_REPO, filePath, leftRef]]
+            : [
+                [TEST_REPO, filePath, leftRef],
+                [TEST_REPO, filePath, rightRef]
+              ]
+        );
+        expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
+          "vscode.diff",
+          leftTextUri,
+          rightRef === null
+            ? expect.objectContaining({ fsPath: `${TEST_REPO}/${filePath}` })
+            : rightTextUri,
+          title,
+          preview
+        );
+        expect(sentMessages("viewDiff")).toStrictEqual([ok]);
+      }
+    );
   });
 });
 

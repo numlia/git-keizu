@@ -1,4 +1,4 @@
-import type { GitFileChange } from "../src/types";
+import { type GitFileChange, isHistoricalImagePath } from "../src/types";
 import { t } from "./i18n";
 import { escapeHtml, svgIcons } from "./utils";
 
@@ -52,6 +52,31 @@ export function generateGitFileTree(gitFiles: GitFileChange[]) {
 /** Decides per row whether the Highlight File History action is rendered. */
 export type FileHistoryActionPredicate = (gitFile: GitFileChange) => boolean;
 
+function classifyFileDiff(
+  gitFile: GitFileChange,
+  allowCommitImages: boolean
+): "text" | "image" | "none" {
+  const { additions, deletions, binaryNumstat, type, oldFilePath, newFilePath } = gitFile;
+  if (additions !== null && deletions !== null) return "text";
+  if (!allowCommitImages || binaryNumstat !== true || additions !== null || deletions !== null) {
+    return "none";
+  }
+
+  switch (type) {
+    case "A":
+      return isHistoricalImagePath(newFilePath) ? "image" : "none";
+    case "D":
+      return isHistoricalImagePath(oldFilePath) ? "image" : "none";
+    case "M":
+    case "R":
+      return isHistoricalImagePath(oldFilePath) && isHistoricalImagePath(newFilePath)
+        ? "image"
+        : "none";
+    default:
+      return "none";
+  }
+}
+
 /**
  * Build the HTML for a single file item (used by both tree and list views). The `li` is a
  * non-operable wrapper: the diff button and the action buttons are siblings, never nested, and
@@ -59,20 +84,24 @@ export type FileHistoryActionPredicate = (gitFile: GitFileChange) => boolean;
  * @param gitFile - The file change data
  * @param displayName - Already-escaped display name (basename for tree view, full path for list view)
  * @param showFileHistoryAction - Whether the Highlight File History action is rendered for this row
+ * @param allowCommitImages - Whether the displayed details allow historical image actions
  */
 function buildFileItemHtml(
   gitFile: GitFileChange,
   displayName: string,
-  showFileHistoryAction: boolean
+  showFileHistoryAction: boolean,
+  allowCommitImages: boolean
 ): string {
-  const diffPossible = gitFile.additions !== null && gitFile.deletions !== null;
+  const diffAction = classifyFileDiff(gitFile, allowCommitImages);
+  const diffPossible = diffAction !== "none";
+  const imageDiff = diffAction === "image" ? ' data-image-diff="true"' : "";
   const binaryTitle = diffPossible ? "" : BINARY_FILE_TITLE;
   const renameHtml =
     gitFile.type === "R"
       ? ` <span class="gitFileRename" title="${escapeHtml(t("file.renamed", gitFile.oldFilePath, gitFile.newFilePath))}">R</span>`
       : "";
   const addDelHtml =
-    gitFile.type !== "A" && gitFile.type !== "D" && diffPossible
+    gitFile.type !== "A" && gitFile.type !== "D" && diffAction === "text"
       ? `<span class="gitFileAddDel">(<span class="gitFileAdditions" title="${t(gitFile.additions === 1 ? "file.addition.one" : "file.addition.other", gitFile.additions ?? 0)}">+${gitFile.additions}</span>|<span class="gitFileDeletions" title="${t(gitFile.deletions === 1 ? "file.deletion.one" : "file.deletion.other", gitFile.deletions ?? 0)}">-${gitFile.deletions}</span>)</span>`
       : "";
   const escapedNewPath = escapeHtml(gitFile.newFilePath);
@@ -92,7 +121,7 @@ function buildFileItemHtml(
   const menuStopHtml = !diffPossible && actionsHtml === "" ? MENU_STOP_TAB_INDEX : "";
   const oldPath = encodeURIComponent(gitFile.oldFilePath);
   const newPath = encodeURIComponent(gitFile.newFilePath);
-  return `<li class="gitFile ${gitFile.type}${diffPossible ? " gitDiffPossible" : ""}" data-oldfilepath="${oldPath}" data-newfilepath="${newPath}" data-type="${gitFile.type}"${binaryTitle}${menuStopHtml}>${diffButtonHtml}${renameHtml}${addDelHtml}${fileActionsHtml}</li>`;
+  return `<li class="gitFile ${gitFile.type}${diffPossible ? " gitDiffPossible" : ""}" data-oldfilepath="${oldPath}" data-newfilepath="${newPath}" data-type="${gitFile.type}"${imageDiff}${binaryTitle}${menuStopHtml}>${diffButtonHtml}${renameHtml}${addDelHtml}${fileActionsHtml}</li>`;
 }
 
 /**
@@ -110,7 +139,8 @@ function buildFolderHtml(folder: GitFolder, contentsId: string): string {
 export function generateGitFileTreeHtml(
   folder: GitFolder,
   gitFiles: GitFileChange[],
-  canHighlightFileHistory: FileHistoryActionPredicate
+  canHighlightFileHistory: FileHistoryActionPredicate,
+  allowCommitImages = false
 ): string {
   const isRoot = folder.name === "";
   const contentsId = `${FOLDER_CONTENTS_ID_PREFIX}${encodeURIComponent(folder.folderPath)}`;
@@ -134,13 +164,14 @@ export function generateGitFileTreeHtml(
   for (i = 0; i < keys.length; i++) {
     if (folder.contents[keys[i]].type === "folder") {
       gitFolder = <GitFolder>folder.contents[keys[i]];
-      html += `<li${!gitFolder.open ? ' class="closed"' : ""}>${generateGitFileTreeHtml(gitFolder, gitFiles, canHighlightFileHistory)}</li>`;
+      html += `<li${!gitFolder.open ? ' class="closed"' : ""}>${generateGitFileTreeHtml(gitFolder, gitFiles, canHighlightFileHistory, allowCommitImages)}</li>`;
     } else {
       gitFile = gitFiles[(<GitFile>folder.contents[keys[i]]).index];
       html += buildFileItemHtml(
         gitFile,
         escapeHtml(folder.contents[keys[i]].name),
-        canHighlightFileHistory(gitFile)
+        canHighlightFileHistory(gitFile),
+        allowCommitImages
       );
     }
   }
@@ -152,7 +183,8 @@ export function generateGitFileTreeHtml(
  */
 export function generateGitFileListHtml(
   gitFiles: GitFileChange[],
-  canHighlightFileHistory: FileHistoryActionPredicate
+  canHighlightFileHistory: FileHistoryActionPredicate,
+  allowCommitImages = false
 ): string {
   const sorted = [...gitFiles].sort((a, b) => a.newFilePath.localeCompare(b.newFilePath));
   let html = '<ul class="gitFolderContents">';
@@ -160,7 +192,8 @@ export function generateGitFileListHtml(
     html += buildFileItemHtml(
       gitFile,
       escapeHtml(gitFile.newFilePath),
-      canHighlightFileHistory(gitFile)
+      canHighlightFileHistory(gitFile),
+      allowCommitImages
     );
   }
   return `${html}</ul>`;

@@ -168,6 +168,13 @@ export interface GitFileChange {
   type: GitFileChangeType;
   additions: number | null;
   deletions: number | null;
+  binaryNumstat?: true;
+}
+
+const HISTORICAL_IMAGE_FILE_SUFFIX = /\.(?:png|jpe?g|gif|webp|bmp|ico)$/i;
+
+export function isHistoricalImagePath(filePath: string): boolean {
+  return HISTORICAL_IMAGE_FILE_SUFFIX.test(filePath);
 }
 
 export interface Avatar {
@@ -835,6 +842,7 @@ export interface RequestViewDiff {
   newFilePath: string;
   type: GitFileChangeType;
   compareWithHash?: string;
+  image?: true;
 }
 export interface ResponseViewDiff {
   command: "viewDiff";

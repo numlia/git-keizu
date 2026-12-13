@@ -180,11 +180,12 @@ function processOwnsRun(instance) {
   return cmdline.includes(` --user-data-dir=${join(instance.runDir, "profile")} `);
 }
 
-function portOwner(port) {
+// Child processes can inherit the listening fd, so ss may report several owning pids.
+function portOwners(port) {
   const result = spawnSync("ss", ["-ltnpH", `sport = :${port}`], { encoding: "utf8" });
   if (result.status !== 0) return null;
-  const match = /pid=(\d+)/.exec(result.stdout);
-  return match === null ? null : Number(match[1]);
+  const pids = Array.from(result.stdout.matchAll(/pid=(\d+)/g), (match) => Number(match[1]));
+  return pids.length === 0 ? null : pids;
 }
 
 function newestMtime(dir) {
@@ -205,13 +206,13 @@ async function doctor(instance) {
       ? `pid ${instance.pid} runs with this run's profile`
       : `pid ${instance.pid} is gone or belongs to something else`
   );
-  const owner = portOwner(instance.port);
+  const owners = portOwners(instance.port);
   check(
     "port",
-    owner === null || owner === instance.pid,
-    owner === null
+    owners === null || owners.includes(instance.pid),
+    owners === null
       ? `could not read the owner of ${instance.port} (ss without process info); CDP check below decides`
-      : `127.0.0.1:${instance.port} is held by pid ${owner}`
+      : `127.0.0.1:${instance.port} is held by pid(s) ${owners.join(", ")}`
   );
   if (owns) {
     try {

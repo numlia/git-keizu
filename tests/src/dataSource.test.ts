@@ -53,7 +53,7 @@ type DataSourceWithPrivate = DataSource & {
   getAuthors: (repo: string) => Promise<string[]>;
 };
 
-function createMockProcess(stdoutData: string, exitCode = 0, emitError = false) {
+function createMockProcess(stdoutData: string | Buffer, exitCode = 0, emitError = false) {
   const stdoutEmitter = new EventEmitter();
   const stderrEmitter = new EventEmitter();
   const proc = new EventEmitter();
@@ -5640,6 +5640,7 @@ describe("ls-files -z untracked file parsing (S38)", () => {
 });
 
 describe("numstat shared record parser (S39)", () => {
+  const commitHash = "abc123def456";
   let ds: DataSource;
   const spawnMock = vi.mocked(cp.spawn);
 
@@ -5652,10 +5653,14 @@ describe("numstat shared record parser (S39)", () => {
     vi.restoreAllMocks();
   });
 
-  function setupSpawnForCommitDetails(nameStatusOutput: string, numStatOutput: string) {
+  function setupSpawnForCommitDetails(
+    nameStatusOutput: string | Buffer,
+    numStatOutput: string | Buffer,
+    parents = "parent111"
+  ) {
     const detailsLine = [
-      "abc123def456",
-      "parent111",
+      commitHash,
+      parents,
       "Author Name",
       "author@example.com",
       "1700000000",
@@ -5789,6 +5794,344 @@ describe("numstat shared record parser (S39)", () => {
       },
       { oldFilePath: "src/ok.ts", newFilePath: "src/ok.ts", type: "M", additions: 2, deletions: 2 }
     ]);
+  });
+
+  // @see docs/testing/perspectives/src/dataSource-test/04-spawn-refname-diff-01.md (S63)
+  describe("historical image evidence", () => {
+    const binaryCounts = { additions: null, deletions: null };
+
+    function commitDetails() {
+      return ds.commitDetails(REPO, commitHash, true, false);
+    }
+
+    // Case: TC-442
+    it("marks exact binary modifications, additions and deletions in commit details", async () => {
+      setupSpawnForCommitDetails(
+        "M\0pics/with\ttab.png\0A\0added.png\0D\0deleted.png\0",
+        "-\t-\tpics/with\ttab.png\0-\t-\tadded.png\0-\t-\tdeleted.png\0"
+      );
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        {
+          oldFilePath: "pics/with\ttab.png",
+          newFilePath: "pics/with\ttab.png",
+          type: "M",
+          ...binaryCounts,
+          binaryNumstat: true
+        },
+        {
+          oldFilePath: "added.png",
+          newFilePath: "added.png",
+          type: "A",
+          ...binaryCounts,
+          binaryNumstat: true
+        },
+        {
+          oldFilePath: "deleted.png",
+          newFilePath: "deleted.png",
+          type: "D",
+          ...binaryCounts,
+          binaryNumstat: true
+        }
+      ]);
+    });
+
+    // Case: TC-442
+    it("marks a root addition after the diff-tree commit header", async () => {
+      setupSpawnForCommitDetails(
+        `${commitHash}\0A\0root.png\0`,
+        `${commitHash}\0-\t-\troot.png\0`,
+        ""
+      );
+
+      const result = await ds.commitDetails(REPO, commitHash, false, false);
+
+      expect(result).not.toBeNull();
+      expect(result!.parents).toStrictEqual([]);
+      expect(result!.fileChanges).toStrictEqual([
+        {
+          oldFilePath: "root.png",
+          newFilePath: "root.png",
+          type: "A",
+          ...binaryCounts,
+          binaryNumstat: true
+        }
+      ]);
+    });
+
+    // Case: TC-443
+    it("marks a binary rename only when both raw paths match", async () => {
+      const oldFilePath = "pics/old #\t.JPG";
+      const newFilePath = "pics/new%.jpeg";
+      setupSpawnForCommitDetails(
+        `R100\0${oldFilePath}\0${newFilePath}\0`,
+        `-\t-\t\0${oldFilePath}\0${newFilePath}\0`
+      );
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        { oldFilePath, newFilePath, type: "R", ...binaryCounts, binaryNumstat: true }
+      ]);
+    });
+
+    const imagePath = "pics/image.png";
+    const modifiedImage = { oldFilePath: imagePath, newFilePath: imagePath, type: "M" };
+    const modifyImageRecord = `M\0${imagePath}\0`;
+    const binaryImageRecord = `-\t-\t${imagePath}\0`;
+
+    it.each([
+      // Case: TC-444
+      { label: "missing", numstat: "", ...binaryCounts },
+      { label: "unmatched", numstat: "-\t-\tpics/other.png\0", ...binaryCounts },
+      {
+        label: "malformed deletion",
+        numstat: `2\t--\t${imagePath}\0`,
+        additions: 2,
+        deletions: null
+      },
+      {
+        label: "malformed addition",
+        numstat: `junk\t4\t${imagePath}\0`,
+        additions: null,
+        deletions: 4
+      },
+      {
+        label: "numeric addition only",
+        numstat: `3\t-\t${imagePath}\0`,
+        additions: 3,
+        deletions: null
+      },
+      {
+        label: "numeric deletion only",
+        numstat: `-\t0\t${imagePath}\0`,
+        additions: null,
+        deletions: 0
+      },
+      // Case: TC-445
+      { label: "zero counts", numstat: `0\t0\t${imagePath}\0`, additions: 0, deletions: 0 },
+      {
+        label: "pointer-shaped counts",
+        numstat: `3\t0\t${imagePath}\0`,
+        additions: 3,
+        deletions: 0
+      }
+    ])(
+      "preserves legacy counts without binary evidence for $label",
+      async ({ numstat, additions, deletions }) => {
+        setupSpawnForCommitDetails(modifyImageRecord, numstat);
+
+        const result = await commitDetails();
+
+        expect(result).not.toBeNull();
+        expect(result!.fileChanges).toStrictEqual([{ ...modifiedImage, additions, deletions }]);
+      }
+    );
+
+    // Case: TC-446
+    it("omits binary evidence from stash, working-tree and comparison details", async () => {
+      setupSpawnForCommitDetails(modifyImageRecord, binaryImageRecord, "abc123 def456");
+      const expected = [{ ...modifiedImage, ...binaryCounts }];
+
+      const stash = await ds.commitDetails(REPO, commitHash, true, true);
+      expect(stash).not.toBeNull();
+      expect(stash!.fileChanges).toStrictEqual(expected);
+
+      setupSpawnForDiff(modifyImageRecord, binaryImageRecord);
+      const working = await ds.getUncommittedDetails(REPO);
+      expect(working).not.toBeNull();
+      expect(working!.fileChanges).toStrictEqual(expected);
+      expect(await ds.getCommitComparison(REPO, commitHash, "def456abc123")).toStrictEqual(
+        expected
+      );
+    });
+
+    const renameRecord = `R100\0pics/old.png\0${imagePath}\0`;
+    const renamedImage = { ...modifiedImage, oldFilePath: "pics/old.png", type: "R" };
+    // Case: TC-447
+    it.each([
+      {
+        label: "wrong rename source",
+        status: renameRecord,
+        numstat: `-\t-\t\0pics/other.png\0${imagePath}\0`,
+        expected: renamedImage
+      },
+      {
+        label: "single path for a rename",
+        status: renameRecord,
+        numstat: binaryImageRecord,
+        expected: renamedImage
+      },
+      {
+        label: "rename record for a modification",
+        status: modifyImageRecord,
+        numstat: `-\t-\t\0${imagePath}\0${imagePath}\0`,
+        expected: modifiedImage
+      },
+      {
+        label: "missing rename source",
+        status: renameRecord,
+        numstat: `-\t-\t\0\0${imagePath}\0`,
+        expected: renamedImage
+      },
+      {
+        label: "missing rename destination",
+        status: renameRecord,
+        numstat: "-\t-\t\0pics/old.png\0",
+        expected: renamedImage
+      }
+    ])("does not mark $label", async ({ status, numstat, expected }) => {
+      setupSpawnForCommitDetails(status, numstat);
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([{ ...expected, ...binaryCounts }]);
+    });
+
+    // Case: TC-448
+    it("keeps normalized paths without authorizing a lossy source or destination", async () => {
+      setupSpawnForCommitDetails(
+        "R100\0pics\\old.png\0pics/new.png\0R100\0pics/before.png\0pics\\after.png\0",
+        "-\t-\t\0pics\\old.png\0pics/new.png\0-\t-\t\0pics/before.png\0pics\\after.png\0"
+      );
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        { oldFilePath: "pics/old.png", newFilePath: "pics/new.png", type: "R", ...binaryCounts },
+        {
+          oldFilePath: "pics/before.png",
+          newFilePath: "pics/after.png",
+          type: "R",
+          ...binaryCounts
+        }
+      ]);
+    });
+
+    const replacementPath = "photo-\uFFFD.png";
+    const validUtf8Path = Buffer.from(replacementPath);
+    const invalidUtf8Path = Buffer.from("photo-\xe9.png", "latin1");
+    const neighborPath = "neighbor-\uFFFD.png";
+
+    // Case: TC-448
+    it.each([
+      { label: "normal", isRoot: false },
+      { label: "root", isRoot: true }
+    ])("omits evidence for invalid UTF-8 in a $label commit", async ({ isRoot }) => {
+      const header = isRoot ? `${commitHash}\0` : "";
+      const statOnlyPath = "stat-\uFFFD.png";
+      const invalidStatOnlyPath = Buffer.from("stat-\xe9.png", "latin1");
+      const invalidCountPath = Buffer.from("count-\xe9.png", "latin1");
+      setupSpawnForCommitDetails(
+        Buffer.concat([
+          Buffer.from(`${header}${isRoot ? "A" : "M"}\0`),
+          invalidUtf8Path,
+          Buffer.from(`\0M\0${neighborPath}\0M\0${statOnlyPath}\0M\0`),
+          invalidCountPath,
+          Buffer.from("\0")
+        ]),
+        Buffer.concat([
+          Buffer.from(`${header}-\t-\t`),
+          invalidUtf8Path,
+          Buffer.from(`\0-\t-\t${neighborPath}\0-\t-\t`),
+          invalidStatOnlyPath,
+          Buffer.from("\u00003\t2\t"),
+          invalidCountPath,
+          Buffer.from("\0")
+        ]),
+        isRoot ? "" : "parent111"
+      );
+
+      const result = await ds.commitDetails(REPO, commitHash, !isRoot, false);
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        {
+          oldFilePath: replacementPath,
+          newFilePath: replacementPath,
+          type: isRoot ? "A" : "M",
+          ...binaryCounts
+        },
+        {
+          oldFilePath: neighborPath,
+          newFilePath: neighborPath,
+          type: "M",
+          ...binaryCounts,
+          binaryNumstat: true
+        },
+        { oldFilePath: statOnlyPath, newFilePath: statOnlyPath, type: "M", ...binaryCounts },
+        {
+          oldFilePath: "count-\uFFFD.png",
+          newFilePath: "count-\uFFFD.png",
+          type: "M",
+          additions: 3,
+          deletions: 2
+        }
+      ]);
+      expect(spawnMock).toHaveBeenCalledTimes(3);
+    });
+
+    // Case: TC-448
+    it.each([
+      { stream: "name-status", side: "source" },
+      { stream: "name-status", side: "destination" },
+      { stream: "numstat", side: "source" },
+      { stream: "numstat", side: "destination" }
+    ])("omits evidence for invalid UTF-8 in the $stream rename $side", async ({ stream, side }) => {
+      const otherPath = "other.png";
+      const rename = (header: string, pathBytes: Buffer) =>
+        Buffer.concat(
+          side === "source"
+            ? [Buffer.from(header), pathBytes, Buffer.from(`\0${otherPath}\0`)]
+            : [Buffer.from(`${header}${otherPath}\0`), pathBytes, Buffer.from("\0")]
+        );
+      setupSpawnForCommitDetails(
+        rename("R100\0", stream === "name-status" ? invalidUtf8Path : validUtf8Path),
+        rename("-\t-\t\0", stream === "numstat" ? invalidUtf8Path : validUtf8Path)
+      );
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        {
+          oldFilePath: side === "source" ? replacementPath : otherPath,
+          newFilePath: side === "destination" ? replacementPath : otherPath,
+          type: "R",
+          ...binaryCounts
+        }
+      ]);
+      expect(spawnMock).toHaveBeenCalledTimes(3);
+    });
+
+    // Case: TC-448
+    it.each([
+      { first: "pics\\a.png", second: "pics/a.png" },
+      { first: "pics/a.png", second: "pics\\a.png" }
+    ])("excludes both colliding destinations with $first first", async ({ first, second }) => {
+      // Give the exact-spelling row a different status to retain its identity in the result.
+      const firstType = first === "pics/a.png" ? "A" : "M";
+      const secondType = firstType === "A" ? "M" : "A";
+      setupSpawnForCommitDetails(
+        `${firstType}\0${first}\0${secondType}\0${second}\0${modifyImageRecord}`,
+        `-\t-\t${first}\0-\t-\t${second}\0${binaryImageRecord}`
+      );
+
+      const result = await commitDetails();
+
+      expect(result).not.toBeNull();
+      expect(result!.fileChanges).toStrictEqual([
+        { oldFilePath: "pics/a.png", newFilePath: "pics/a.png", type: firstType, ...binaryCounts },
+        { oldFilePath: "pics/a.png", newFilePath: "pics/a.png", type: secondType, ...binaryCounts },
+        { ...modifiedImage, ...binaryCounts, binaryNumstat: true }
+      ]);
+    });
   });
 });
 
