@@ -9,6 +9,7 @@ import { getConfig } from "./config";
 import { COMMIT_ORDER_FLAGS, DataSource } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
+import { historicalImageUri } from "./historicalImageFileSystem";
 import { getLocale, loadWebviewMessages, t as hostT } from "./i18n";
 import { isSafeRemoteName } from "./refValidation";
 import { RepoFileWatcher } from "./repoFileWatcher";
@@ -71,7 +72,6 @@ interface GitExtensionExports {
   enabled: boolean;
   getAPI(version: 1): {
     getRepository(uri: vscode.Uri): { rootUri: vscode.Uri } | null;
-    toGitUri(uri: vscode.Uri, ref: string): vscode.Uri;
   };
 }
 
@@ -1825,7 +1825,7 @@ export class GitKeizuView {
         const api = git.getAPI(1);
         if (!api) return false;
 
-        const getGitUri = (filePath: string, ref: string): vscode.Uri => {
+        const getHistoricalImageUri = (filePath: string, ref: string): vscode.Uri => {
           const absolutePath = path.join(repo, filePath);
           const relativePath = path.relative(repo, absolutePath);
           if (
@@ -1842,18 +1842,18 @@ export class GitKeizuView {
           if (!repository || path.relative(repo, repository.rootUri.fsPath) !== "") {
             throw new Error("The Git extension did not resolve the requested repository.");
           }
-          return api.toGitUri(uri, ref);
+          return historicalImageUri(repo, ref, filePath);
         };
 
         if (type === "A" || type === "D") {
           const uri =
             type === "A"
-              ? getGitUri(newFilePath, commitHash)
-              : getGitUri(oldFilePath, `${commitHash}^`);
+              ? getHistoricalImageUri(newFilePath, commitHash)
+              : getHistoricalImageUri(oldFilePath, `${commitHash}^`);
           await vscode.commands.executeCommand("vscode.open", uri, { preview: true });
         } else {
-          const leftUri = getGitUri(oldFilePath, `${commitHash}^`);
-          const rightUri = getGitUri(newFilePath, commitHash);
+          const leftUri = getHistoricalImageUri(oldFilePath, `${commitHash}^`);
+          const rightUri = getHistoricalImageUri(newFilePath, commitHash);
           await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, title, {
             preview: true
           });

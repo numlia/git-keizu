@@ -410,6 +410,7 @@
     }
   },
   "activationEvents": [
+    "onFileSystem:git-keizu-image",
     "workspaceContains:.git"
   ],
   "icon": "resources/icon.png",

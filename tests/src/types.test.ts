@@ -17,6 +17,7 @@ import {
   FileHistoryChangeType,
   FileHistoryEntry,
   GitCommitNode,
+  isHistoricalImagePath,
   isWorktreeHistoryMatch,
   PushTarget,
   RemoteBranchTarget,
@@ -1657,5 +1658,29 @@ describe("isWorktreeHistoryMatch", () => {
   it("requires exact full hash membership", () => {
     for (const other of [hash.slice(0, 8), `${hash.slice(0, -1)}b`])
       expect(isWorktreeHistoryMatch(row, new Set([other]))).toBe(false);
+  });
+});
+
+// @see docs/testing/perspectives/src/types-test.md
+describe("isHistoricalImagePath", () => {
+  // Case: TC-131
+  it("accepts every supported suffix with ASCII case variance", () => {
+    for (const filePath of [
+      "a.png",
+      "a.jpg",
+      "a.jpeg",
+      "a.gif",
+      "a.webp",
+      "a.bmp",
+      "a.ICO",
+      "dir/name #%.PNG"
+    ]) {
+      expect(isHistoricalImagePath(filePath)).toBe(true);
+    }
+  });
+  // Case: TC-132
+  it("rejects unsupported and non-final image suffixes", () => {
+    for (const filePath of ["a.svg", "a.png.txt", "a.png/inner.txt", "a"])
+      expect(isHistoricalImagePath(filePath)).toBe(false);
   });
 });

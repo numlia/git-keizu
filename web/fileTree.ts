@@ -1,9 +1,8 @@
-import type { GitFileChange } from "../src/types";
+import { type GitFileChange, isHistoricalImagePath } from "../src/types";
 import { t } from "./i18n";
 import { escapeHtml, svgIcons } from "./utils";
 
 const BINARY_FILE_TITLE = ` title="${t("file.binaryTitle")}"`;
-const IMAGE_FILE_SUFFIX = /\.(?:png|jpe?g|gif|webp|bmp|ico)$/i;
 /** Class of the button that opens a file's diff (the primary action of a file row). */
 const FILE_DIFF_BUTTON_CLASS = "gitFileDiff";
 /** Id prefix of a folder's contents list, referenced by the folder button's `aria-controls`. */
@@ -65,12 +64,12 @@ function classifyFileDiff(
 
   switch (type) {
     case "A":
-      return IMAGE_FILE_SUFFIX.test(newFilePath) ? "image" : "none";
+      return isHistoricalImagePath(newFilePath) ? "image" : "none";
     case "D":
-      return IMAGE_FILE_SUFFIX.test(oldFilePath) ? "image" : "none";
+      return isHistoricalImagePath(oldFilePath) ? "image" : "none";
     case "M":
     case "R":
-      return IMAGE_FILE_SUFFIX.test(oldFilePath) && IMAGE_FILE_SUFFIX.test(newFilePath)
+      return isHistoricalImagePath(oldFilePath) && isHistoricalImagePath(newFilePath)
         ? "image"
         : "none";
     default:

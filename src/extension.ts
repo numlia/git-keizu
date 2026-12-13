@@ -5,6 +5,7 @@ import { DataSource } from "./dataSource";
 import { DiffDocProvider } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
 import { GitKeizuView } from "./gitGraphView";
+import { HistoricalImageFileSystem } from "./historicalImageFileSystem";
 import { RepoManager } from "./repoManager";
 import { SavedDiffFileSystem } from "./savedDiffFileSystem";
 import { StatusBarItem } from "./statusBarItem";
@@ -20,6 +21,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const repoManager = new RepoManager(dataSource, extensionState, statusBarItem);
   const diffDocProvider = new DiffDocProvider(dataSource);
   const savedDiffs = new SavedDiffFileSystem();
+  const historicalImages = new HistoricalImageFileSystem(dataSource, (repo) =>
+    Object.prototype.hasOwnProperty.call(repoManager.getRepos(), repo)
+  );
 
   const showFileHistory = (getResource: () => unknown) =>
     GitKeizuView.showFileHistory(
@@ -76,6 +80,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       isReadonly: true,
       isCaseSensitive: true
     }),
+    historicalImages,
+    vscode.workspace.registerFileSystemProvider(
+      HistoricalImageFileSystem.scheme,
+      historicalImages,
+      {
+        isReadonly: true,
+        isCaseSensitive: true
+      }
+    ),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("git-keizu.showStatusBarItem")) {
         statusBarItem.refresh();

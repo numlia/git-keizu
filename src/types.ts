@@ -171,6 +171,12 @@ export interface GitFileChange {
   binaryNumstat?: true;
 }
 
+const HISTORICAL_IMAGE_FILE_SUFFIX = /\.(?:png|jpe?g|gif|webp|bmp|ico)$/i;
+
+export function isHistoricalImagePath(filePath: string): boolean {
+  return HISTORICAL_IMAGE_FILE_SUFFIX.test(filePath);
+}
+
 export interface Avatar {
   image: string;
   timestamp: number;

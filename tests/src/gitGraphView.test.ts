@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   executeCommand: vi.fn(),
   getExtension: vi.fn(),
   encodeDiffDocUri: vi.fn(),
+  historicalImageUri: vi.fn(),
   captureSavedFile: vi.fn(),
   releaseSavedFile: vi.fn(),
   mute: vi.fn(),
@@ -193,6 +194,10 @@ vi.mock("../../src/repoFileWatcher", () => {
 
 vi.mock("../../src/diffDocProvider", () => ({
   encodeDiffDocUri: mocks.encodeDiffDocUri
+}));
+
+vi.mock("../../src/historicalImageFileSystem", () => ({
+  historicalImageUri: mocks.historicalImageUri
 }));
 
 vi.mock("../../src/utils", async (importOriginal) => ({
@@ -4317,8 +4322,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
     const ok = { command: "viewDiff", success: true };
     const failure = { command: "viewDiff", success: false };
     const getRepository = vi.fn();
-    const toGitUri = vi.fn();
-    const getAPI = vi.fn(() => ({ getRepository, toGitUri }));
+    const getAPI = vi.fn(() => ({ getRepository }));
     const git = { enabled: true, getAPI };
     const activate = vi.fn<() => Promise<typeof git>>();
 
@@ -4343,7 +4347,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
 
     beforeEach(() => {
       getRepository.mockReset().mockReturnValue({ rootUri: { fsPath: TEST_REPO } });
-      toGitUri.mockReset();
+      mocks.historicalImageUri.mockReset();
       getAPI.mockClear();
       activate.mockReset().mockResolvedValue(git);
       mocks.getExtension.mockReset().mockReturnValue({ activate });
@@ -4356,7 +4360,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
     // Case: TC-451
     it("keeps both rename operands in the requested repo when selection changes during activation", async () => {
       const resumeActivation = deferActivation();
-      toGitUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
       mocks.getRepos.mockReturnValue({ [TEST_REPO]: "Test Repo", [otherRepo]: "Other Repo" });
       getBranches.mockResolvedValue({ branches: [], head: null, error: false });
       const panel = vi.mocked(vscode.window.createWebviewPanel).mock.results.at(-1)!.value;
@@ -4386,9 +4390,9 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
       const newUri = expect.objectContaining({ fsPath: `${TEST_REPO}/pics/new%.jpeg` });
       expect(getAPI).toHaveBeenCalledExactlyOnceWith(1);
       expect(getRepository.mock.calls).toStrictEqual([[oldUri], [newUri]]);
-      expect(toGitUri.mock.calls).toStrictEqual([
-        [oldUri, `${selectedHash}^`],
-        [newUri, selectedHash]
+      expect(mocks.historicalImageUri.mock.calls).toStrictEqual([
+        [TEST_REPO, `${selectedHash}^`, "pics/old #.JPG"],
+        [TEST_REPO, selectedHash, "pics/new%.jpeg"]
       ]);
       expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand]);
       expect(mocks.executeCommand.mock.calls[0][1]).toBe(left);
@@ -4401,7 +4405,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
     it("uses the first parent of a merge for the left operand of an image modification", async () => {
       const mergeHash = "6446aa29853e8715b43fddb95b8f69c648cc719b";
       const filePath = "pics/merge.png";
-      toGitUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
 
       await route({
         commitHash: mergeHash,
@@ -4410,10 +4414,9 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
         newFilePath: filePath
       });
 
-      const uri = expect.objectContaining({ fsPath: `${TEST_REPO}/${filePath}` });
-      expect(toGitUri.mock.calls).toStrictEqual([
-        [uri, `${mergeHash}^`],
-        [uri, mergeHash]
+      expect(mocks.historicalImageUri.mock.calls).toStrictEqual([
+        [TEST_REPO, `${mergeHash}^`, filePath],
+        [TEST_REPO, mergeHash, filePath]
       ]);
       expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
         "vscode.diff",
@@ -4460,8 +4463,8 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
     ] as const)(
       "opens only the existing side for a $label",
       async ({ label, filePath, ref, ...change }) => {
-        const onlyUri = { scheme: "git", path: label };
-        toGitUri.mockImplementation((_uri, candidateRef) => {
+        const onlyUri = { scheme: "git-keizu-image", path: label };
+        mocks.historicalImageUri.mockImplementation((_repo, candidateRef) => {
           if (candidateRef !== ref) throw new Error("The other side is not an image blob");
           return onlyUri;
         });
@@ -4470,7 +4473,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
 
         const fileUri = expect.objectContaining({ fsPath: `${TEST_REPO}/${filePath}` });
         expect(getRepository).toHaveBeenCalledExactlyOnceWith(fileUri);
-        expect(toGitUri).toHaveBeenCalledExactlyOnceWith(fileUri, ref);
+        expect(mocks.historicalImageUri).toHaveBeenCalledExactlyOnceWith(TEST_REPO, ref, filePath);
         expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
           "vscode.open",
           onlyUri,
@@ -4505,7 +4508,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
       {
         label: "URI factory failure on the second side",
         arrange: () =>
-          toGitUri.mockReturnValueOnce(left).mockImplementationOnce(() => {
+          mocks.historicalImageUri.mockReturnValueOnce(left).mockImplementationOnce(() => {
             throw new Error("Cannot build selected URI");
           })
       },
@@ -4531,7 +4534,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
         await route({ oldFilePath });
 
         expect(getRepository).not.toHaveBeenCalled();
-        expect(toGitUri).not.toHaveBeenCalled();
+        expect(mocks.historicalImageUri).not.toHaveBeenCalled();
         expect(mocks.executeCommand).not.toHaveBeenCalled();
         expect(sentMessages("viewDiff")).toStrictEqual([failure]);
       }
@@ -4566,7 +4569,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
 
     // Case: TC-455
     it("replies once to an editor rejection and only opens again on fresh activation", async () => {
-      toGitUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
       mocks.executeCommand.mockRejectedValueOnce(new Error("Image diff unavailable"));
 
       await route();
@@ -4575,7 +4578,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
       expect(sentMessages("viewDiff")).toStrictEqual([failure]);
       expectNoTextFallback();
 
-      toGitUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
       await route();
 
       expect(mocks.executeCommand.mock.calls).toStrictEqual([renameCommand, renameCommand]);
@@ -4585,7 +4588,7 @@ describe("GitKeizuView opens commit and working-tree diffs (S47)", () => {
 
     // Case: TC-456. Native decoding is observed separately in Plan §8.
     it("replies on two-sided command completion without waiting for image decoding", async () => {
-      toGitUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
+      mocks.historicalImageUri.mockReturnValueOnce(left).mockReturnValueOnce(right);
       let resolveCommand!: () => void;
       mocks.executeCommand.mockReturnValueOnce(
         new Promise<void>((resolve) => {

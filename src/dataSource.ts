@@ -2932,6 +2932,31 @@ export class DataSource {
     }
   }
 
+  public async readHistoricalBlob(repo: string, ref: string, filePath: string): Promise<Buffer> {
+    const result = await this.spawnGitProcess(
+      ["cat-file", "blob", `${ref}:${filePath}`],
+      repo,
+      undefined,
+      false
+    );
+    if (result.kind === "error") throw result.error;
+    if (result.code !== 0) {
+      throw new Error(result.stderr.trim() || "Unable to read historical image blob.");
+    }
+    return result.stdoutBytes;
+  }
+
+  public async historicalBlobSize(repo: string, ref: string, filePath: string): Promise<number> {
+    const result = await this.runGitQuery(["cat-file", "-s", `${ref}:${filePath}`], repo);
+    if (result.kind !== "ok") throw new Error(result.status);
+    const match = /^([0-9]+)\n$/.exec(result.stdout);
+    const size = match === null ? Number.NaN : Number(match[1]);
+    if (!Number.isSafeInteger(size)) {
+      throw new Error("Git returned an invalid historical image blob size.");
+    }
+    return size;
+  }
+
   private async runGitCommandSpawn(args: string[], repo: string): Promise<GitCommandStatus> {
     const result = await this.spawnGitProcess(args, repo);
     if (result.kind === "error") {
@@ -2982,7 +3007,8 @@ export class DataSource {
   private spawnGitProcess(
     args: string[],
     repo: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    decodeStdout = true
   ): Promise<GitProcessResult> {
     return new Promise((resolve) => {
       const cancelled = () => resolve({ kind: "error", error: new Error("Git read cancelled.") });
@@ -3016,7 +3042,11 @@ export class DataSource {
           resolve({
             kind: "exit",
             code,
-            stdout: signal === undefined ? bytes.toString() : strictUtf8.decode(bytes),
+            stdout: decodeStdout
+              ? signal === undefined
+                ? bytes.toString()
+                : strictUtf8.decode(bytes)
+              : "",
             stdoutBytes: bytes,
             stderr: Buffer.concat(stderrChunks).toString()
           });
