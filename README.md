@@ -74,6 +74,7 @@ Select a commit to inspect its files and diffs, or Ctrl/Cmd+click a second commi
 ![2-commit comparison](./resources/screenshots/commit-comparison.png)
 
 - Switch commit files between a folder tree and a flat list; long file rows scroll sideways, so change counts and row actions stay reachable.
+- Click a changed image in a commit's details to see the old and new versions side by side without a checkout; an added or deleted image opens on its own. PNG, JPEG, GIF, WebP, BMP, and ICO files are supported.
 - Open working-tree files directly from commit details; renamed files are resolved through Git rename tracking.
 - Compare a commit with **Uncommitted Changes** to see how your saved working-tree files differ from it. Each file opens with the commit on the left and a read-only copy of the saved file on the right.
 - Navigate commits with the keyboard without opening their details, start a comparison with `CTRL/CMD + ENTER`, follow parent links, and keep comparison state when switching tabs.
