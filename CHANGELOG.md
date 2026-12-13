@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-14
+
+### Added
+
+- **Image comparison in commit details**: Click a changed image in a commit's file list to see the previous version on the left and that commit's version on the right, without checking anything out. An added or deleted image opens on its own, a renamed image is compared across its old and new paths, and a merge commit is compared with its first parent. This works for PNG, JPEG, GIF, WebP, BMP, and ICO files that Git treats as binary.
+- **Where image comparison applies**: Images open from the details of a single commit, in both the folder tree and the flat list. Binary images in stashes, two-commit comparisons, and **Uncommitted Changes** still cannot be opened as a diff. VS Code's built-in Git extension must be enabled, and Git Keizu does not download images stored with Git LFS.
+
 ## [1.12.0] - 2026-12-11
 
 ### Added
@@ -788,7 +795,8 @@ This release is a codebase-wide correctness and robustness pass: 32 defects foun
 
 Initial release as Git Keizu — forked from [neo-git-graph](https://github.com/asispts/neo-git-graph) (originally [Git Graph](https://github.com/mhutchie/vscode-git-graph) by mhutchie, MIT).
 
-[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/numlia/git-keizu/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/numlia/git-keizu/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/numlia/git-keizu/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/numlia/git-keizu/compare/v1.10.0...v1.10.1
