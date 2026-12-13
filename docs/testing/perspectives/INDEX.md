@@ -1,10 +1,10 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-10T23:08:43+09:00
+> Auto-generated: 2026-12-13T06:44:15+00:00
 > Total sources: 63
 > Total physical files: 113
-> Total sections: 675
-> Total cases: 4042
+> Total sections: 679
+> Total cases: 4064
 
 ## Source File -> Perspectives (Forward Lookup)
 
@@ -26,14 +26,14 @@
 | `src/config.ts` | single-file | `archive/src/config-test/2026-05-17-pre-sharding-config-test.md` | 1 | 14 | 79 | 2026-05-02 |
 | `src/config.ts` | sharded | `src/config-test/INDEX.md` | 5 | 20 | 101 | 2026-10-27 |
 | `src/dataSource.ts` | single-file | `archive/src/dataSource-test/2026-05-02-pre-sharding-dataSource-test.md` | 1 | 25 | 149 | 2026-04-04 |
-| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 55 | 386 | 2026-12-06 |
+| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 56 | 393 | 2026-12-13 |
 | `src/diffDocProvider.ts` | single-file | `src/diffDocProvider-test.md` | 1 | 7 | 33 | 2026-07-04 |
 | `src/extension.ts` | single-file | `src/extension-test.md` | 1 | 9 | 40 | 2026-12-05 |
 | `src/extensionState.ts` | single-file | `src/extensionState-test.md` | 1 | 14 | 42 | 2026-07-04 |
 | `src/fileHistory.ts` | single-file | `src/fileHistory-test.md` | 1 | 10 | 88 | 2026-12-05 |
 | `src/gitExecutable.ts` | single-file | `src/gitExecutable-test.md` | 1 | 1 | 6 | 2026-07-19 |
 | `src/gitGraphView.ts` | single-file | `archive/src/gitGraphView-test/2026-05-02-pre-sharding-gitGraphView-test.md` | 1 | 17 | 60 | 2026-03-20 |
-| `src/gitGraphView.ts` | sharded | `src/gitGraphView-test/INDEX.md` | 11 | 42 | 211 | 2026-12-05 |
+| `src/gitGraphView.ts` | sharded | `src/gitGraphView-test/INDEX.md` | 11 | 43 | 218 | 2026-12-13 |
 | `src/i18n.ts` | single-file | `src/i18n-test.md` | 1 | 2 | 11 | 2026-08-25 |
 | `src/refValidation.ts` | single-file | `src/refValidation-test.md` | 1 | 2 | 20 | 2026-12-05 |
 | `src/repoFileWatcher.ts` | single-file | `src/repoFileWatcher-test.md` | 1 | 10 | 74 | 2026-08-08 |
@@ -53,14 +53,14 @@
 | `web/dropdown.ts` | single-file | `web/dropdown-test.md` | 1 | 11 | 62 | 2026-10-07 |
 | `web/fileHistory.ts` | single-file | `web/fileHistory-test.md` | 1 | 12 | 107 | 2026-12-05 |
 | `web/fileMenu.ts` | single-file | `web/fileMenu-test.md` | 1 | 4 | 39 | 2026-09-13 |
-| `web/fileTree.ts` | single-file | `web/fileTree-test.md` | 1 | 5 | 44 | 2026-10-07 |
+| `web/fileTree.ts` | single-file | `web/fileTree-test.md` | 1 | 6 | 47 | 2026-12-13 |
 | `web/findWidget.ts` | single-file | `web/findWidget-test.md` | 1 | 15 | 76 | 2026-11-23 |
 | `web/graph.ts` | single-file | `web/graph-test.md` | 1 | 22 | 94 | 2026-11-22 |
 | `web/historySearch.ts` | single-file | `web/historySearch-test.md` | 1 | 2 | 15 | 2026-11-23 |
 | `web/i18n.ts` | single-file | `web/i18n-test.md` | 1 | 3 | 11 | 2026-10-03 |
 | `web/keyboardNavigation.ts` | single-file | `web/keyboardNavigation-test.md` | 1 | 4 | 54 | 2026-10-07 |
 | `web/main.ts` | single-file | `archive/web/main-test/2026-03-22-pre-sharding-main-test.md` | 1 | 35 | 201 | 2026-03-12 |
-| `web/main.ts` | sharded | `web/main-test/INDEX.md` | 21 | 75 | 531 | 2026-12-06 |
+| `web/main.ts` | sharded | `web/main-test/INDEX.md` | 21 | 76 | 536 | 2026-12-13 |
 | `web/messageHandler.ts` | single-file | `archive/web/messageHandler-test/2026-08-06-pre-sharding-messageHandler-test.md` | 1 | 12 | 41 | 2026-08-04 |
 | `web/messageHandler.ts` | sharded | `web/messageHandler-test/INDEX.md` | 5 | 21 | 82 | 2026-12-05 |
 | `web/pathHighlight.ts` | single-file | `web/pathHighlight-test.md` | 1 | 3 | 21 | 2026-10-03 |
@@ -164,6 +164,7 @@
 | Feature 062-01 (PR #114 follow-up) | `src/config-test/INDEX.md`, `src/extension-test.md`, `src/gitGraphView-test/INDEX.md`, `src/worktreePath-test.md`, `web/branchCleanupPanel-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/refMenu-test/INDEX.md` |
 | Feature 063-01 (worktree file history) | `src/dataSource-test/INDEX.md`, `src/extension-test.md`, `src/fileHistory-test.md`, `src/gitGraphView-test/INDEX.md`, `src/refValidation-test.md`, `src/repoManager-test.md`, `src/types-test.md`, `src/worktree-test.md`, `web/fileHistory-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/worktreeHistorySession-test.md` |
 | Feature 063-03 (file history menu visibility) | `package.json-test.md` |
+| Feature 064-02 (historical image preview) | `src/dataSource-test/INDEX.md`, `src/gitGraphView-test/INDEX.md`, `web/fileTree-test.md`, `web/main-test/INDEX.md` |
 | K2 demo-repository-config (light-spec-plan) | `scripts/readme-media/make-demo-repo-test.md` |
 | PR #163 verification action log | `skills/verify-git-keizu/keizu-test.md` |
 | light-spec-plan notes/features/042/spec.md | `src/avatarManager-test.md` |
