@@ -783,8 +783,13 @@ export class DataSource {
 
       if (details === null) return null;
 
-      const fileLookup = this.parseNameStatusRecords(nameStatusFields, details.fileChanges);
-      this.applyNumStatRecords(numStatFields, fileLookup, details.fileChanges);
+      const excludedImagePaths = isStash ? undefined : new Set<string>();
+      const fileLookup = this.parseNameStatusRecords(
+        nameStatusFields,
+        details.fileChanges,
+        excludedImagePaths
+      );
+      this.applyNumStatRecords(numStatFields, fileLookup, details.fileChanges, excludedImagePaths);
       return details;
     } catch {
       return null;
@@ -2743,7 +2748,8 @@ export class DataSource {
    */
   private parseNameStatusRecords(
     nameStatusFields: string[],
-    fileChanges: GitFileChange[]
+    fileChanges: GitFileChange[],
+    excludedImagePaths?: Set<string>
   ): { [file: string]: number } {
     const fileLookup: { [file: string]: number } = {};
     let ns = 0;
@@ -2751,30 +2757,28 @@ export class DataSource {
       const gitStatus = (nameStatusFields[ns] ?? "")[0] ?? "";
       const statusChar = gitStatus === "T" ? "M" : gitStatus;
       if (!VALID_FILE_CHANGE_TYPES.has(statusChar)) break;
-      if (statusChar === "R") {
-        const oldFilePath = getPathFromStr(nameStatusFields[ns + 1] ?? "");
-        const newFilePath = getPathFromStr(nameStatusFields[ns + 2] ?? "");
-        fileLookup[newFilePath] = fileChanges.length;
-        fileChanges.push({
-          oldFilePath,
-          newFilePath,
-          type: statusChar as GitFileChangeType,
-          additions: null,
-          deletions: null
-        });
-        ns += 3;
-      } else {
-        const filePath = getPathFromStr(nameStatusFields[ns + 1] ?? "");
-        fileLookup[filePath] = fileChanges.length;
-        fileChanges.push({
-          oldFilePath: filePath,
-          newFilePath: filePath,
-          type: statusChar as GitFileChangeType,
-          additions: null,
-          deletions: null
-        });
-        ns += 2;
+      const isRename = statusChar === "R";
+      const rawOldPath = nameStatusFields[ns + 1] ?? "";
+      const rawNewPath = isRename ? (nameStatusFields[ns + 2] ?? "") : rawOldPath;
+      const oldFilePath = getPathFromStr(rawOldPath);
+      const newFilePath = isRename ? getPathFromStr(rawNewPath) : oldFilePath;
+      if (
+        excludedImagePaths !== undefined &&
+        (typeof fileLookup[newFilePath] === "number" ||
+          rawOldPath !== oldFilePath ||
+          rawNewPath !== newFilePath)
+      ) {
+        excludedImagePaths.add(newFilePath);
       }
+      fileLookup[newFilePath] = fileChanges.length;
+      fileChanges.push({
+        oldFilePath,
+        newFilePath,
+        type: statusChar as GitFileChangeType,
+        additions: null,
+        deletions: null
+      });
+      ns += isRename ? 3 : 2;
     }
     return fileLookup;
   }
@@ -2847,8 +2851,10 @@ export class DataSource {
   private applyNumStatRecords(
     numStatFields: string[],
     fileLookup: { [file: string]: number },
-    fileChanges: GitFileChange[]
+    fileChanges: GitFileChange[],
+    excludedImagePaths?: ReadonlySet<string>
   ) {
+    const binaryCount = "-";
     let ni = 0;
     while (ni < numStatFields.length && numStatFields[ni] !== "") {
       const record = numStatFields[ni];
@@ -2858,21 +2864,34 @@ export class DataSource {
         ni += 1;
         continue;
       }
-      const additions = parseInt(record.substring(0, firstTab), 10);
-      const deletions = parseInt(record.substring(firstTab + 1, secondTab), 10);
+      const rawAdditions = record.substring(0, firstTab);
+      const rawDeletions = record.substring(firstTab + 1, secondTab);
+      const additions = parseInt(rawAdditions, 10);
+      const deletions = parseInt(rawDeletions, 10);
       const rawPath = record.substring(secondTab + 1);
-      let filePath: string;
-      if (rawPath !== "") {
-        filePath = getPathFromStr(rawPath);
-        ni += 1;
-      } else {
-        filePath = getPathFromStr(numStatFields[ni + 2] ?? "");
-        ni += 3;
-      }
+      const isRenameRecord = rawPath === "";
+      const rawOldPath = isRenameRecord ? (numStatFields[ni + 1] ?? "") : rawPath;
+      const rawNewPath = isRenameRecord ? (numStatFields[ni + 2] ?? "") : rawPath;
+      const filePath = getPathFromStr(rawNewPath);
+      ni += isRenameRecord ? 3 : 1;
+
       const idx = fileLookup[filePath];
-      if (typeof idx === "number" && fileChanges[idx] !== undefined) {
-        fileChanges[idx].additions = Number.isNaN(additions) ? null : additions;
-        fileChanges[idx].deletions = Number.isNaN(deletions) ? null : deletions;
+      const fileChange = typeof idx === "number" ? fileChanges[idx] : undefined;
+      if (fileChange === undefined) continue;
+      fileChange.additions = Number.isNaN(additions) ? null : additions;
+      fileChange.deletions = Number.isNaN(deletions) ? null : deletions;
+
+      if (excludedImagePaths === undefined || excludedImagePaths.has(filePath)) continue;
+      const matchesPaths =
+        isRenameRecord === (fileChange.type === "R") &&
+        rawOldPath !== "" &&
+        rawNewPath !== "" &&
+        rawOldPath === fileChange.oldFilePath &&
+        rawNewPath === fileChange.newFilePath;
+      if (matchesPaths && rawAdditions === binaryCount && rawDeletions === binaryCount) {
+        fileChange.binaryNumstat = true;
+      } else if (fileChange.binaryNumstat === true) {
+        delete fileChange.binaryNumstat;
       }
     }
   }

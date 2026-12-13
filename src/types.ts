@@ -168,6 +168,7 @@ export interface GitFileChange {
   type: GitFileChangeType;
   additions: number | null;
   deletions: number | null;
+  binaryNumstat?: true;
 }
 
 export interface Avatar {
