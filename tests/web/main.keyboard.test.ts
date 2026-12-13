@@ -3905,6 +3905,25 @@ describe("historical image actions in mounted commit details", () => {
   });
 
   // Case: TC-866
+  it.each(["tree", "list"])(
+    "ignores stale image actions while the %s is waiting for a comparison",
+    (layout) => {
+      showFileDetails("M", imageChange, ["R"]);
+      if (layout === "list") toggleLayout();
+      const wrapper = fileRow();
+      const button = diffButton();
+      expect(wrapper.dataset.imageDiff).toBe("true");
+      fire(row("N"), "click", { ctrlKey: true });
+      expect(posts("compareCommits")).toHaveLength(1);
+      expect(wrapper.isConnected).toBe(true);
+      clearPosts();
+      fire(wrapper, "click");
+      button.click();
+      expect(posts("viewDiff")).toStrictEqual([]);
+    }
+  );
+
+  // Case: TC-866
   it.each([
     { base: "M", target: "N" },
     { base: "N", target: "M" }

@@ -4578,7 +4578,8 @@ class GitKeizuView {
     ) {
       return;
     }
-    const image = fileRow.dataset.imageDiff === "true" && this.canViewCommitImages();
+    const image = fileRow.dataset.imageDiff === "true";
+    if (image && !this.canViewCommitImages()) return;
     // When in comparison mode, normalize order so diff always shows old → new
     let diffCommitHash = this.expandedCommit.hash;
     let diffCompareWithHash = this.expandedCommit.compareWithHash;
