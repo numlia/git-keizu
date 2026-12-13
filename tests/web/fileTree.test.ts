@@ -941,3 +941,161 @@ describe("file and folder controls as standard buttons (S6)", () => {
     }
   });
 });
+
+// @see docs/testing/perspectives/web/fileTree-test.md (S7)
+describe.each(["list", "tree"] as const)("file diff classification in the %s", (layout) => {
+  const unknownCounts = { additions: null, deletions: null };
+  const imageFields = { ...unknownCounts, binaryNumstat: true } as const;
+
+  function modifiedFile(name: string, fields: Partial<GitFileChange> = imageFields) {
+    const path = `pics/nested/${name}`;
+    return makeFile({ oldFilePath: path, newFilePath: path, ...fields });
+  }
+
+  function render(
+    files: GitFileChange[],
+    allowCommitImages = true,
+    canHighlight: FileHistoryActionPredicate = ALLOW
+  ) {
+    const html =
+      layout === "list"
+        ? generateGitFileListHtml(files, canHighlight, allowCommitImages)
+        : generateGitFileTreeHtml(
+            generateGitFileTree(files),
+            files,
+            canHighlight,
+            allowCommitImages
+          );
+    return parseHtml(html);
+  }
+
+  function expectDiffButton(row: HTMLElement, filePath: string, disabled: boolean) {
+    const button = row.querySelector<HTMLButtonElement>(":scope > button.gitFileDiff")!;
+    expect(button.getAttribute("type"), filePath).toBe("button");
+    expect(button.getAttribute("aria-label"), filePath).toBe(filePath);
+    expect(button.disabled, filePath).toBe(disabled);
+  }
+
+  // Case: TC-051
+  it("enables marked images with supported suffixes and only checks sides that exist", () => {
+    const files = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".PNG", ".JpEg"].map(
+      (suffix) => modifiedFile(`image${suffix}`)
+    );
+    files.push(
+      makeFile({
+        ...imageFields,
+        type: "R",
+        oldFilePath: "pics/old #.JPG",
+        newFilePath: "pics/nested/new%.jpeg"
+      }),
+      makeFile({
+        ...imageFields,
+        type: "A",
+        oldFilePath: "absent.txt",
+        newFilePath: "pics/nested/added.png"
+      }),
+      makeFile({
+        ...imageFields,
+        type: "D",
+        oldFilePath: "pics/nested/deleted.bmp",
+        newFilePath: "pics/nested/absent.txt"
+      })
+    );
+
+    const fragment = render(files);
+
+    for (const { newFilePath, type } of files) {
+      const row = fileRowOf(fragment, newFilePath);
+      expect(row.classList.contains("gitDiffPossible"), newFilePath).toBe(true);
+      expect(row.getAttribute("data-image-diff"), newFilePath).toBe("true");
+      expectDiffButton(row, newFilePath, false);
+      expect(row.getAttribute("title")).toBeNull();
+      expect(row.getAttribute("tabindex")).toBeNull();
+      expect(row.querySelector(".gitFileAddDel")).toBeNull();
+      const secondary = Array.from(row.querySelectorAll<HTMLButtonElement>(".gitFileAction"));
+      expect(secondary.map((button) => button.disabled)).toStrictEqual(
+        type === "D" ? [false] : [false, false]
+      );
+      const historyLabel = `${HIGHLIGHT_TITLE}: ${newFilePath}`;
+      expect(secondary.map((button) => button.getAttribute("aria-label"))).toStrictEqual(
+        type === "D" ? [historyLabel] : [`${OPEN_FILE_TITLE}: ${newFilePath}`, historyLabel]
+      );
+    }
+  });
+
+  // Case: TC-052
+  it("keeps ineligible binary rows disabled and only adds a tab stop without secondary actions", () => {
+    const files = [
+      modifiedFile("diagram.svg"),
+      modifiedFile("data.bin"),
+      modifiedFile("image.png.txt"),
+      makeFile({
+        ...imageFields,
+        type: "R",
+        oldFilePath: "old.txt",
+        newFilePath: "pics/nested/from-text.png"
+      }),
+      makeFile({
+        ...imageFields,
+        type: "R",
+        oldFilePath: "old.png",
+        newFilePath: "pics/nested/from-image.txt"
+      }),
+      modifiedFile("unmarked.png", unknownCounts),
+      modifiedFile("mixed.png", { ...imageFields, additions: 0 }),
+      makeFile({
+        ...imageFields,
+        type: "A",
+        oldFilePath: "absent.png",
+        newFilePath: "pics/nested/added.txt"
+      }),
+      makeFile({
+        ...imageFields,
+        type: "D",
+        oldFilePath: "old.txt",
+        newFilePath: "pics/nested/absent.png"
+      })
+    ];
+    const contextDenied = modifiedFile("context.png");
+    const eligibleContext = render(files, true, (file) => file.type !== "D");
+    const ineligibleContext = render([contextDenied], false);
+
+    for (const file of [...files, contextDenied]) {
+      const { newFilePath, type } = file;
+      const row = fileRowOf(
+        file === contextDenied ? ineligibleContext : eligibleContext,
+        newFilePath
+      );
+      expect(row.classList.contains("gitDiffPossible"), newFilePath).toBe(false);
+      expect(row.getAttribute("data-image-diff")).toBeNull();
+      expectDiffButton(row, newFilePath, true);
+      expect(row.getAttribute("title")).toBe("This is a binary file, unable to view diff.");
+      expect(row.querySelector(".gitFileAddDel")).toBeNull();
+      expect(row.querySelectorAll("button:not([disabled])")).toHaveLength(type === "D" ? 0 : 2);
+      expect(row.getAttribute("tabindex")).toBe(type === "D" ? "0" : null);
+    }
+  });
+
+  // Case: TC-053
+  it("uses the text action and counters for numeric records including zero", () => {
+    const files = [
+      { name: "zero.png", additions: 0, deletions: 0 },
+      { name: "pointer.png", additions: 3, deletions: 0, binaryNumstat: true as const },
+      { name: "diagram.svg", additions: 1, deletions: 2 },
+      { name: "text.txt", additions: 0, deletions: 3 }
+    ].map(({ name, ...counts }) => modifiedFile(name, counts));
+
+    const fragment = render(files);
+
+    for (const { newFilePath, additions, deletions } of files) {
+      const row = fileRowOf(fragment, newFilePath);
+      expect(row.classList.contains("gitDiffPossible"), newFilePath).toBe(true);
+      expect(row.getAttribute("data-image-diff")).toBeNull();
+      expectDiffButton(row, newFilePath, false);
+      expect(row.getAttribute("title")).toBeNull();
+      expect(row.getAttribute("tabindex")).toBeNull();
+      expect(row.querySelector(".gitFileAdditions")!.textContent).toBe(`+${additions}`);
+      expect(row.querySelector(".gitFileDeletions")!.textContent).toBe(`-${deletions}`);
+    }
+  });
+});

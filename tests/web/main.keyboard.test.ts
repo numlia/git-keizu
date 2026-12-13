@@ -3789,6 +3789,269 @@ describe("details, file and folder controls as standard buttons (S76)", () => {
   });
 });
 
+// @see docs/testing/perspectives/web/main-test/06-file-actions-01.md (S100)
+describe("historical image actions in mounted commit details", () => {
+  const screenshotHash = "cefa94c8c5e518375d81385c01c79de21ae15f26";
+  const screenshotParent = "ccc41d0c1a42840b8bfa0c9e711037a54f5a303f";
+  const screenshotPath = "resources/screenshots/commit-actions.png";
+  const imageChange: GitFileChange = {
+    oldFilePath: screenshotPath,
+    newFilePath: screenshotPath,
+    type: "M",
+    additions: null,
+    deletions: null,
+    binaryNumstat: true
+  };
+
+  function showFileDetails(hash: string, file: GitFileChange, parents: string[] = []) {
+    fire(row(hash), "click");
+    respondDetails(hash, parents, [file]);
+    expect(detailsOwner()).toBe(hash);
+  }
+
+  function toggleLayout() {
+    fire(detailsControl<HTMLButtonElement>("#fileViewToggle"), "click");
+  }
+
+  function fileRow() {
+    return detailsControl<HTMLElement>("li.gitFile");
+  }
+
+  function diffButton() {
+    return detailsControl<HTMLButtonElement>("button.gitFileDiff");
+  }
+
+  // Case: TC-865. Plan §8 exercises the browser's native Enter and Space click generation.
+  it.each(["tree", "list"])(
+    "dispatches one image request per primary click in the %s",
+    (layout) => {
+      loadCommits([node(screenshotHash, [screenshotParent]), node(screenshotParent, [])], {
+        head: screenshotHash
+      });
+      fire(row(screenshotHash), "click");
+      clearPosts();
+      respondDetails(screenshotHash, [screenshotParent], [imageChange]);
+      expect(detailsOwner()).toBe(screenshotHash);
+      expect(posts()).toStrictEqual([]);
+      if (layout === "list") toggleLayout();
+      expect(posts("viewDiff")).toStrictEqual([]);
+      expect(details()!.querySelector(".gitFolder") !== null).toBe(layout === "tree");
+      const wrapper = fileRow();
+      const button = diffButton();
+      const expected = {
+        command: "viewDiff",
+        repo: REPO,
+        commitHash: screenshotHash,
+        oldFilePath: screenshotPath,
+        newFilePath: screenshotPath,
+        type: "M",
+        image: true
+      };
+
+      clearPosts();
+      fire(wrapper, "click");
+      expect(posts()).toStrictEqual([expected]);
+      expect(wrapper.getAttribute("data-image-diff")).toBe("true");
+
+      clearPosts();
+      fire(button, "click");
+      expect(posts()).toStrictEqual([expected]);
+
+      clearPosts();
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      for (const key of ["Enter", " "]) {
+        expect(press(button, key).defaultPrevented).toBe(false);
+        expect(posts()).toStrictEqual([]);
+      }
+
+      fire(detailsControl<HTMLButtonElement>("button.openFile"), "click");
+      expect(posts()).toStrictEqual([
+        { command: "openFile", repo: REPO, filePath: screenshotPath, commitHash: screenshotHash }
+      ]);
+
+      clearPosts();
+      fire(detailsControl<HTMLButtonElement>("button.highlightFileHistory"), "click");
+      expect(posts()).toStrictEqual([
+        expect.objectContaining({
+          command: "fileHistory",
+          repo: REPO,
+          anchorHash: screenshotHash,
+          filePath: screenshotPath
+        })
+      ]);
+    }
+  );
+
+  // Case: TC-866
+  it.each([
+    { label: "stash", commits: stashCommits, hash: STASH_HASH },
+    { label: "uncommitted", commits: uncommittedCommits, hash: UNCOMMITTED_CHANGES_HASH }
+  ])("keeps a marked file inert in $label details through a layout toggle", ({ commits, hash }) => {
+    loadCommits(commits());
+    showFileDetails(hash, imageChange);
+
+    const expectInert = () => {
+      expect(fileRow().getAttribute("data-image-diff")).toBeNull();
+      expect(diffButton().disabled).toBe(true);
+      clearPosts();
+      fire(fileRow(), "click");
+      diffButton().click();
+      expect(posts()).toStrictEqual([]);
+    };
+    expectInert();
+    toggleLayout();
+    expectInert();
+  });
+
+  // Case: TC-866
+  it.each([
+    { base: "M", target: "N" },
+    { base: "N", target: "M" }
+  ])(
+    "keeps image rows inert and dispatches the ordered numeric comparison from $base to $target",
+    ({ base, target }) => {
+      openDetails(base);
+      fire(row(target), "click", { ctrlKey: true });
+      dispatch({
+        command: "compareCommits",
+        fileChanges: [imageChange, FILE_CHANGE],
+        fromHash: target,
+        toHash: base
+      });
+      expect(compareTargetRows()).toStrictEqual([target]);
+
+      const expectComparison = () => {
+        const imageRow = detailsControl<HTMLElement>(
+          `li.gitFile[data-newfilepath="${encodeURIComponent(screenshotPath)}"]`
+        );
+        const textRow = detailsControl<HTMLElement>(
+          `li.gitFile[data-newfilepath="${encodeURIComponent(FILE_PATH)}"]`
+        );
+        const imageButton = imageRow.querySelector<HTMLButtonElement>("button.gitFileDiff")!;
+        expect(imageRow.getAttribute("data-image-diff")).toBeNull();
+        expect(imageButton.disabled).toBe(true);
+        clearPosts();
+        fire(imageRow, "click");
+        imageButton.click();
+        expect(posts()).toStrictEqual([]);
+
+        fire(textRow.querySelector<HTMLButtonElement>("button.gitFileDiff")!, "click");
+        expect(posts()).toStrictEqual([
+          {
+            command: "viewDiff",
+            repo: REPO,
+            commitHash: "M",
+            compareWithHash: "N",
+            oldFilePath: FILE_PATH,
+            newFilePath: FILE_PATH,
+            type: "M"
+          }
+        ]);
+      };
+      expectComparison();
+      toggleLayout();
+      expectComparison();
+    }
+  );
+
+  // Case: TC-867
+  it("snapshots the clicked rename before repo, selection, layout and working-tree details change", () => {
+    const rename = {
+      ...imageChange,
+      type: "R",
+      oldFilePath: "pics/old #.JPG",
+      newFilePath: "pics/new%.jpeg"
+    } satisfies GitFileChange;
+    showFileDetails("M", rename, ["R"]);
+    clearPosts();
+    fire(fileRow(), "click");
+    const first = {
+      command: "viewDiff",
+      repo: REPO,
+      commitHash: "M",
+      oldFilePath: rename.oldFilePath,
+      newFilePath: rename.newFilePath,
+      type: "R",
+      image: true
+    };
+    expect(posts()).toStrictEqual([first]);
+
+    loadCommits(uncommittedCommits());
+    showFileDetails(UNCOMMITTED_CHANGES_HASH, {
+      ...FILE_CHANGE,
+      oldFilePath: rename.newFilePath,
+      newFilePath: rename.newFilePath
+    });
+    expect(posts("viewDiff")).toStrictEqual([first]);
+
+    dispatch({ command: "selectRepo", repo: OTHER_REPO });
+    loadBranches();
+    loadCommits(standardCommits());
+    const addedImage = "pics/added.ico";
+    showFileDetails(
+      "N",
+      {
+        ...imageChange,
+        oldFilePath: addedImage,
+        newFilePath: addedImage,
+        type: "A"
+      },
+      ["M"]
+    );
+    toggleLayout();
+    expect(posts("viewDiff")).toStrictEqual([first]);
+
+    fire(diffButton(), "click");
+    expect(posts("viewDiff")).toStrictEqual([
+      first,
+      {
+        command: "viewDiff",
+        repo: OTHER_REPO,
+        commitHash: "N",
+        oldFilePath: addedImage,
+        newFilePath: addedImage,
+        type: "A",
+        image: true
+      }
+    ]);
+  });
+
+  // Case: TC-868
+  it("dismisses the existing diff error and leaves the next accepted activation quiet", () => {
+    showFileDetails("M", imageChange);
+    clearPosts();
+    const expected = {
+      command: "viewDiff",
+      repo: REPO,
+      commitHash: "M",
+      oldFilePath: screenshotPath,
+      newFilePath: screenshotPath,
+      type: "M",
+      image: true
+    };
+    diffButton().click();
+    expect(posts()).toStrictEqual([expected]);
+
+    dispatch({ command: "viewDiff", success: false });
+    const dialog = document.getElementById("dialog")!;
+    expect(dialogIsActive()).toBe(true);
+    expect(document.querySelectorAll('[aria-modal="true"][role="dialog"]')).toHaveLength(1);
+    expect(dialog.textContent).toContain("Error: Unable to view diff of file");
+    expect(posts()).toStrictEqual([expected]);
+
+    document.getElementById("dialogDismiss")!.click();
+    expect(dialogIsActive()).toBe(false);
+    expect(posts()).toStrictEqual([expected]);
+
+    diffButton().click();
+    expect(posts()).toStrictEqual([expected, expected]);
+    dispatch({ command: "viewDiff", success: true });
+    expect(dialogIsActive()).toBe(false);
+    expect(posts()).toStrictEqual([expected, expected]);
+  });
+});
+
 /* ------------------------------------------------------------------ */
 /* Task 9: toolbar state, load more, status notice, ordering button   */
 /* ------------------------------------------------------------------ */
