@@ -10,6 +10,7 @@ vi.mock("../../web/fileTree", () => ({
 }));
 
 vi.mock("../../web/refMenu", () => ({
+  receivePushTagRemotes: vi.fn(),
   showPushRemoteDialog: vi.fn()
 }));
 
@@ -36,6 +37,7 @@ function createMockGitKeizuView(): GitKeizuViewAPI {
     appendCommits: vi.fn(),
     loadFileHistory: vi.fn(),
     loadRepos: vi.fn(),
+    receivePushTagResult: vi.fn(),
     refresh: vi.fn(),
     selectRepo: vi.fn(),
     setShowRecentActions: vi.fn(),

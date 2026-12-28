@@ -175,7 +175,7 @@ const INVALID_REF_NAME_MESSAGE = "Invalid ref name.";
 const INVALID_REMOTE_NAME_MESSAGE = "Invalid remote name.";
 const GIT_QUERY_FAILED_MESSAGE = "Git command failed.";
 const REFS_HEADS_PREFIX = "refs/heads/";
-const REFS_TAGS_PREFIX = "refs/tags/";
+export const REFS_TAGS_PREFIX = "refs/tags/";
 const OPTION_ARG_PREFIX = "-";
 const PUSH_REFSPEC_SEPARATOR = ":";
 
@@ -1062,8 +1062,42 @@ export class DataSource {
     return this.runGitCommandSpawn(["tag", "-d", tagName], repo);
   }
 
-  public pushTag(repo: string, tagName: string) {
-    return this.runGitCommandSpawn(["push", "origin", tagName], repo);
+  /**
+   * Push one verified tag object to the chosen remote as exactly `refs/tags/<tagName>`.
+   * The object ID is the source, so Git cannot resolve the name to a branch, and the
+   * explicit destination with `--no-follow-tags` keeps configured refspecs and other
+   * reachable tags out of the push.
+   */
+  public async pushTag(
+    repo: string,
+    tagName: string,
+    selectedRemote: string,
+    oid: string
+  ): Promise<GitCommandStatus> {
+    const tagRef = `${REFS_TAGS_PREFIX}${tagName}`;
+    if (
+      typeof repo !== "string" ||
+      repo === "" ||
+      typeof tagName !== "string" ||
+      tagName === "" ||
+      !isSafeGitRefArgument(tagRef)
+    ) {
+      return INVALID_REF_NAME_MESSAGE;
+    }
+    if (
+      typeof selectedRemote !== "string" ||
+      !isSafeRemoteName(selectedRemote) ||
+      !isSafeGitRefArgument(selectedRemote)
+    ) {
+      return INVALID_REMOTE_NAME_MESSAGE;
+    }
+    if (typeof oid !== "string" || !FULL_OBJECT_ID.test(oid)) {
+      return INVALID_COMMIT_HASH_MESSAGE;
+    }
+    return this.runGitCommandSpawn(
+      ["push", "--no-follow-tags", "--", selectedRemote, `${oid}:${tagRef}`],
+      repo
+    );
   }
 
   /**

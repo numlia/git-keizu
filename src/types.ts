@@ -758,11 +758,14 @@ export interface RequestPushTag {
   command: "pushTag";
   repo: string;
   tagName: string;
+  selectedRemote: string;
 }
-export interface ResponsePushTag {
-  command: "pushTag";
-  status: GitCommandStatus;
-}
+// `reason` reports a request stopped before Git was asked to push; `status` is the outcome
+// of the push itself. A reply carries exactly one of them.
+export type ResponsePushTag = { command: "pushTag"; repo: string; tagName: string } & (
+  | { reason: "invalidTarget" | "lookupFailed"; status?: never }
+  | { status: GitCommandStatus; reason?: never }
+);
 
 export interface ResponseRefresh {
   command: "refresh";

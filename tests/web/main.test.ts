@@ -269,6 +269,8 @@ vi.mock("../../web/branchLabels", () => ({
 vi.mock("../../web/refMenu", () => ({
   buildRefContextMenuItems: vi.fn(() => []),
   checkoutBranchAction: vi.fn(),
+  clearPendingPushTagLookup: vi.fn(),
+  receivePushTagRemotes: vi.fn(),
   showCreateWorktreeDialog: vi.fn(),
   showDeleteBranchDialog: vi.fn()
 }));

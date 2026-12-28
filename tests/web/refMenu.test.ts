@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../web/dialogs", () => ({
+  isDialogActive: vi.fn(() => false),
   showRefInputDialog: vi.fn(),
   showConfirmationDialog: vi.fn(),
   showCheckboxDialog: vi.fn(),
+  showErrorDialog: vi.fn(),
   showFormDialog: vi.fn(),
   showSelectDialog: vi.fn(),
   showActionRunningDialog: vi.fn()

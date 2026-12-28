@@ -69,6 +69,7 @@ import { PATH_HIGHLIGHT_BAR_ID, PathHighlightController } from "./pathHighlightC
 import {
   buildRefContextMenuItems,
   checkoutBranchAction,
+  clearPendingPushTagLookup,
   showCreateWorktreeDialog,
   showDeleteBranchDialog
 } from "./refMenu";
@@ -2277,6 +2278,26 @@ class GitKeizuView {
     }
   }
 
+  // A push result can arrive after the user moved on, so it never closes a dialog: a failure
+  // that cannot take the dialog for the displayed repository goes to the status notice.
+  public receivePushTagResult(msg: GG.ResponsePushTag): void {
+    const displayed = msg.repo === this.currentRepo;
+    if (msg.reason === undefined && msg.status === null) {
+      if (displayed) this.refresh("soft");
+      return;
+    }
+    const title = t("error.pushTag");
+    const detail =
+      msg.reason === undefined
+        ? msg.status
+        : t(msg.reason === "invalidTarget" ? "pushTag.invalidTarget" : "pushTag.lookupFailed");
+    if (displayed && !isDialogActive()) {
+      showErrorDialog(title, detail || null, null);
+    } else {
+      this.announceStatus(t("pushTag.result", msg.repo, msg.tagName, detail || title), true);
+    }
+  }
+
   /* Requests */
   private requestLoadBranches(
     forceRender: boolean,
@@ -3691,6 +3712,7 @@ class GitKeizuView {
     this.clearSearchReturn();
     this.appliedHistory = undefined;
     this.displayedAuthors = null;
+    clearPendingPushTagLookup();
     if (isContextMenuActive()) hideContextMenu("repository");
     this.rowTarget = null;
   }
@@ -3882,6 +3904,7 @@ class GitKeizuView {
     if (this.findWidget.history.owner || this.searchDetails)
       this.findWidget.endHistorySearch("idle");
     this.dropWorktreeView();
+    clearPendingPushTagLookup();
     if (base) vscode.setState(this.savedWorktreeBase(base));
     this.viewportResizeObserver?.disconnect();
     document.removeEventListener("keydown", this.keydownListener);

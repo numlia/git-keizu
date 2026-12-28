@@ -6,12 +6,12 @@ import * as vscode from "vscode";
 
 import { AvatarManager } from "./avatarManager";
 import { getConfig } from "./config";
-import { COMMIT_ORDER_FLAGS, DataSource } from "./dataSource";
+import { COMMIT_ORDER_FLAGS, DataSource, REFS_TAGS_PREFIX } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
 import { historicalImageUri } from "./historicalImageFileSystem";
 import { getLocale, loadWebviewMessages, t as hostT } from "./i18n";
-import { isSafeRemoteName } from "./refValidation";
+import { isSafeGitRefArgument, isSafeRemoteName } from "./refValidation";
 import { RepoFileWatcher } from "./repoFileWatcher";
 import { RepoManager } from "./repoManager";
 import type { SavedDiffFileSystem } from "./savedDiffFileSystem";
@@ -36,11 +36,13 @@ import {
   RequestMessage,
   type RequestNextHistorySearch,
   type RequestPush,
+  type RequestPushTag,
   type RequestStartHistorySearch,
   type RequestVerifyHistorySearch,
   type ResponseCheckoutBranch,
   ResponseMessage,
   type ResponsePush,
+  type ResponsePushTag,
   sameEntryKey,
   type SearchOwner,
   UNCOMMITTED_CHANGES_HASH,
@@ -863,6 +865,10 @@ export class GitKeizuView {
           });
           return;
         }
+        if (msg.command === "pushTag") {
+          this.sendMessage(await this.resolvePushTag(msg));
+          return;
+        }
         if (this.dataSource === null) return;
         switch (msg.command) {
           case "fileHistoryViewReady":
@@ -1133,12 +1139,6 @@ export class GitKeizuView {
               break;
             case "push":
               this.sendMessage(await this.resolvePush(msg));
-              break;
-            case "pushTag":
-              this.sendMessage({
-                command: "pushTag",
-                status: await this.dataSource.pushTag(msg.repo, msg.tagName)
-              });
               break;
             case "renameBranch":
               this.sendMessage({
@@ -1731,6 +1731,59 @@ export class GitKeizuView {
     );
   }
 
+  // The request arrives after the user confirmed a destination in the webview. It is
+  // untrusted and the repository may have changed while the dialog was open, so the tag and
+  // the remote list are read again here and nothing from an earlier lookup is reused.
+  private async resolvePushTag(msg: RequestPushTag): Promise<ResponsePushTag> {
+    const echoedRepo = echoedString(msg.repo);
+    const echoedTagName = echoedString(msg.tagName);
+    const stopped = (reason: "invalidTarget" | "lookupFailed"): ResponsePushTag => ({
+      command: "pushTag",
+      repo: echoedRepo,
+      tagName: echoedTagName,
+      reason
+    });
+    const { repo, tagName, selectedRemote } = msg;
+    if (
+      this.dataSource === null ||
+      !this.hasTagRepository(repo) ||
+      !isTagPushName(tagName) ||
+      !isTagPushRemote(selectedRemote)
+    ) {
+      return stopped("invalidTarget");
+    }
+    this.repoFileWatcher.mute();
+    try {
+      let oid: string | null = null;
+      try {
+        oid = await this.dataSource.getTagPushObjectId(repo, tagName);
+      } catch {
+        // A thrown read is reported like a failed one.
+      }
+      if (oid === null) return stopped("invalidTarget");
+      let remotes: string[] | null = null;
+      try {
+        remotes = await this.dataSource.getTagPushRemotes(repo);
+      } catch {
+        // A thrown read is reported like a failed one.
+      }
+      if (remotes === null) return stopped("lookupFailed");
+      // The repository can be removed while the reads are awaited.
+      if (!remotes.includes(selectedRemote) || !this.hasTagRepository(repo)) {
+        return stopped("invalidTarget");
+      }
+      let status: GitCommandStatus;
+      try {
+        status = await this.dataSource.pushTag(repo, tagName, selectedRemote, oid);
+      } catch (error) {
+        status = error instanceof Error ? error.message : String(error);
+      }
+      return { command: "pushTag", repo: echoedRepo, tagName: echoedTagName, status };
+    } finally {
+      this.repoFileWatcher.unmute();
+    }
+  }
+
   private async deleteRemoteBranches(
     repo: string,
     branchName: string,
@@ -1959,6 +2012,18 @@ function buildRemoteSelectionResponse(
 // A request field is untrusted at runtime, while the reply contract carries strings only.
 function echoedString(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+function isTagPushName(tagName: unknown): tagName is string {
+  return (
+    typeof tagName === "string" &&
+    tagName !== "" &&
+    isSafeGitRefArgument(`${REFS_TAGS_PREFIX}${tagName}`)
+  );
+}
+
+function isTagPushRemote(remote: unknown): remote is string {
+  return typeof remote === "string" && isSafeRemoteName(remote) && isSafeGitRefArgument(remote);
 }
 
 function completedPush(repo: string, operationId: string, status: GitCommandStatus): ResponsePush {
