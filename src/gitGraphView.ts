@@ -840,6 +840,29 @@ export class GitKeizuView {
 
     this.panel.webview.onDidReceiveMessage(
       async (msg: RequestMessage) => {
+        if (msg.command === "getPushTagRemotes") {
+          // The webview waits for this reply, so an unavailable target is answered with
+          // `remotes: null` instead of being dropped by the guards below.
+          let remotes: string[] | null = null;
+          if (this.dataSource !== null && this.hasTagRepository(msg.repo)) {
+            this.repoFileWatcher.mute();
+            try {
+              remotes = await this.dataSource.getTagPushRemotes(msg.repo);
+            } catch {
+              // A thrown read is reported like a failed one.
+            } finally {
+              this.repoFileWatcher.unmute();
+            }
+          }
+          this.sendMessage({
+            command: "getPushTagRemotes",
+            repo: echoedString(msg.repo),
+            tagName: echoedString(msg.tagName),
+            requestId: echoedString(msg.requestId),
+            remotes
+          });
+          return;
+        }
         if (this.dataSource === null) return;
         switch (msg.command) {
           case "fileHistoryViewReady":
@@ -1697,6 +1720,17 @@ export class GitKeizuView {
     );
   }
 
+  // Tag commands answer every request, so they check the repository here instead of
+  // relying on the handler's silent guard. Only an own key is a registered repository:
+  // an inherited name such as `toString` is not.
+  private hasTagRepository(repo: unknown): repo is string {
+    return (
+      typeof repo === "string" &&
+      repo !== "" &&
+      Object.prototype.hasOwnProperty.call(this.repoManager.getRepos(), repo)
+    );
+  }
+
   private async deleteRemoteBranches(
     repo: string,
     branchName: string,
@@ -1920,6 +1954,11 @@ function buildRemoteSelectionResponse(
     remotes,
     defaultRemote: remotes.includes(DEFAULT_PUSH_REMOTE) ? DEFAULT_PUSH_REMOTE : firstRemote
   };
+}
+
+// A request field is untrusted at runtime, while the reply contract carries strings only.
+function echoedString(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 function completedPush(repo: string, operationId: string, status: GitCommandStatus): ResponsePush {

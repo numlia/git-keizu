@@ -744,6 +744,16 @@ export interface ResponseMergeCommit {
   status: GitCommandStatus;
 }
 
+export interface RequestGetPushTagRemotes {
+  command: "getPushTagRemotes";
+  repo: string;
+  tagName: string;
+  requestId: string;
+}
+export interface ResponseGetPushTagRemotes extends RequestGetPushTagRemotes {
+  remotes: string[] | null;
+}
+
 export interface RequestPushTag {
   command: "pushTag";
   repo: string;
@@ -1065,6 +1075,7 @@ export type RequestMessage =
   | RequestFetch
   | RequestFetchAvatar
   | RequestFileHistory
+  | RequestGetPushTagRemotes
   | RequestPull
   | RequestPush
   | RequestLoadBranchCleanup
@@ -1113,6 +1124,7 @@ export type ResponseMessage =
   | ResponseFetch
   | ResponseFetchAvatar
   | ResponseFileHistory
+  | ResponseGetPushTagRemotes
   | ResponsePull
   | ResponsePush
   | ResponseLoadBranchCleanup
