@@ -7252,7 +7252,7 @@ describe("tag push reads and dispatch (S65)", () => {
     // Then: success at the first destination cannot hide the interruption
     expect(translate).toHaveBeenCalledWith(key);
     expect(result).toBe(
-      `指定したタグへの送信を確認できませんでした。\nTo first\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]`
+      `Git は指定した送信先にタグがプッシュされたことを確認できませんでした。\nTo first\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]`
     );
     expect(spawnMock).toHaveBeenCalledTimes(1);
   });

@@ -14,7 +14,7 @@
   "Fetch --prune": "フェッチ --prune",
   "File history requires a repository with 40-character commit IDs.": "ファイル履歴を表示するには、40 桁のコミット ID を使うリポジトリが必要です。",
   "Git Keizu status": "Git Keizuの状態",
-  "Git did not confirm the requested tag destination.": "指定したタグへの送信を確認できませんでした。",
+  "Git did not confirm the requested tag destination.": "Git は指定した送信先にタグがプッシュされたことを確認できませんでした。",
   "If you are using a portable Git installation, make sure you have set the Visual Studio Code Setting \"git.path\" to the path of your portable installation (e.g. \"C:\\\\Program Files\\\\Git\\\\bin\\\\git.exe\" on Windows).": "ポータブル版 Git を使用している場合は、Visual Studio Code の設定 \"git.path\" にポータブル版 Git のパス (Windows の例: \"C:\\\\Program Files\\\\Git\\\\bin\\\\git.exe\") を設定してください。",
   "Modified": "変更",
   "Refresh": "更新",
