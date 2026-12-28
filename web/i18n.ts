@@ -1,5 +1,10 @@
 export type WebviewLocale = "en" | "ja";
 
+export function hasMessage(key: string, ...slots: string[]): boolean {
+  const template = getMessages()[key];
+  return !!template && slots.every((slot) => template.includes(slot));
+}
+
 export function getWebviewLocale(): WebviewLocale {
   return globalThis.webviewLocale === "ja" ? "ja" : "en";
 }

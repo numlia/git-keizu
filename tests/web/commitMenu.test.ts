@@ -1533,3 +1533,66 @@ describe("Highlight path submenu for commits (S12)", () => {
     expect(highlightSubmenus(items)).toHaveLength(0);
   });
 });
+
+// S13: Add Tag stays a local operation
+// @see docs/testing/perspectives/web/commitMenu-test.md
+describe("Add Tag stays a local operation (S13)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** Open Add Tag from the commit menu and submit the real form callback with these values. */
+  function submitAddTag(values: string[]): void {
+    const items = buildCommitContextMenuItems(
+      REPO,
+      HASH,
+      PARENT_HASHES,
+      [],
+      {},
+      createMockElement()
+    );
+    findSubmenuItem(items, "Add Tag&#8230;").onClick();
+    expect(showFormDialog).toHaveBeenCalledTimes(1);
+    vi.mocked(showFormDialog).mock.calls[0][3](values);
+  }
+
+  it("sends only addTag for an annotated tag (TC-054)", () => {
+    // Case: TC-054
+    // When: the form is submitted with a name, the annotated type and a message
+    submitAddTag(["v177", "annotated", "release v177"]);
+
+    // Then: one local tag request; no remote lookup and no push
+    expect(vi.mocked(sendMessage).mock.calls).toEqual([
+      [
+        {
+          command: "addTag",
+          repo: REPO,
+          tagName: "v177",
+          commitHash: HASH,
+          lightweight: false,
+          message: "release v177"
+        }
+      ]
+    ]);
+  });
+
+  it("sends only addTag for a lightweight tag (TC-055)", () => {
+    // Case: TC-055
+    // When: the form is submitted with a name, the lightweight type and no message
+    submitAddTag(["v178", "lightweight", ""]);
+
+    // Then: one local tag request; no remote lookup and no push
+    expect(vi.mocked(sendMessage).mock.calls).toEqual([
+      [
+        {
+          command: "addTag",
+          repo: REPO,
+          tagName: "v178",
+          commitHash: HASH,
+          lightweight: true,
+          message: ""
+        }
+      ]
+    ]);
+  });
+});

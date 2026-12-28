@@ -262,3 +262,20 @@ Perspectives for the normal-commit submenu in implementation plan §3.6. Only wh
 - Boundary: TC-053
 - Type: excluded(see the table above)
 - Normal: TC-051, TC-052
+
+## S13: Add Tag stays a local operation
+
+> Origin: Feature 065-01 (#177)
+> Added: 2026-12-28
+> Status: active
+> Supersedes: -
+> Signature: `buildCommitContextMenuItems(repo: string, hash: string, parentHashes: string[], commits: GitCommitNode[], commitLookup: { [hash: string]: number }, sourceElem: HTMLElement, onHighlight?: (mode: CommitPathMode) => void): ContextMenuElement[]` (the `Add Tag...` item; the implementation does not change)
+> Target Path: `web/commitMenu.ts:53-92` (`addTagItem`)
+> Test File: `tests/web/commitMenu.test.ts`
+
+Regression guard for the contract kept by Feature 065-01 (memo §5): creating a tag from the commit menu creates it locally and never starts a remote lookup or a push, for both tag types. Publishing a tag stays a separate, explicit Push Tag action owned by `web/refMenu-test/03-context-menu-recent-actions-01.md` S28. The cases submit the real form callback captured from the mocked `showFormDialog`. `recordRecentAction` is mocked, so the single call counts the tag request and excludes the `saveRepoState` message used by the real menu for recent actions. The menu position and recent-action ID of `Add Tag...` in S7 and S8 stay active and unchanged.
+
+| Case ID | Input / Precondition                                                                                 | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                          | Notes       |
+| ------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| TC-054  | Open `Add Tag...` for a commit and submit the form with name `v177`, type `annotated` and a message. | Normal - annotated tag stays local                                         | `sendMessage` is called exactly once, with `{ command: "addTag", repo, tagName: "v177", commitHash, lightweight: false, message }`. No message with command `getPushTagRemotes` or `pushTag` is sent.    | Memo §8 P1. |
+| TC-055  | Submit the same form with name `v178`, type `lightweight` and an empty message.                      | Normal - lightweight tag stays local                                       | `sendMessage` is called exactly once, with `{ command: "addTag", repo, tagName: "v178", commitHash, lightweight: true, message: "" }`. No message with command `getPushTagRemotes` or `pushTag` is sent. | Memo §8 P1. |

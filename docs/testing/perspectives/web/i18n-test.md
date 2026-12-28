@@ -14,13 +14,13 @@
 > Signature: `t(key: string, ...args: (string | number)[]): string; getWebviewLocale(): "en" | "ja"`
 > Target Path: `web/i18n.ts`
 
-| Case ID | Input / Precondition                                    | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                          | Notes                                  |
-| ------- | ------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------- |
-| TC-001  | The key is in the dictionary and contains `{0}` / `{1}` | Normal - key hit                                                           | Placeholders are replaced in order                       | Main normal case                       |
-| TC-002  | The key is not in the dictionary                        | Boundary - key miss                                                        | Returns the key itself                                   | Fallback for a missing key             |
-| TC-003  | Not enough placeholder arguments                        | Boundary - missing arg                                                     | Missing arguments become empty strings                   | Compatibility policy with VS Code l10n |
-| TC-004  | `globalThis.webviewMessages` is undefined               | Exception - missing global                                                 | Treated as an empty dictionary and falls back to the key | Unit tests / when injection fails      |
-| TC-005  | `globalThis.webviewLocale` is `ja` / `en`               | Normal - locale normalize                                                  | Only `ja` gives ja, everything else gives en             | Entry point of the date locale branch  |
+| Case ID | Input / Precondition                                         | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                          | Notes                                  |
+| ------- | ------------------------------------------------------------ | -------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------- |
+| TC-001  | The key is in the dictionary and contains `{0}` / `{1}`      | Normal - key hit                                                           | Placeholders are replaced in order                       | Main normal case                       |
+| TC-002  | An unknown key has no runtime or bundled entry               | Boundary - key miss                                                        | Returns the key itself                                   | Fallback for a missing key             |
+| TC-003  | Not enough placeholder arguments                             | Boundary - missing arg                                                     | Missing arguments become empty strings                   | Compatibility policy with VS Code l10n |
+| TC-004  | `globalThis.webviewMessages` is undefined for an unknown key | Exception - missing global                                                 | Treated as an empty dictionary and falls back to the key | Unit tests / when injection fails      |
+| TC-005  | `globalThis.webviewLocale` is `ja` / `en`                    | Normal - locale normalize                                                  | Only `ja` gives ja, everything else gives en             | Entry point of the date locale branch  |
 
 ## S2: Inserting the number of hidden badges
 
@@ -89,3 +89,21 @@ Confirm that, with the real dictionaries `l10n/web/web.l10n.en.json` / `l10n/web
 - Boundary: excluded(fallback for a missing key is already covered by S1 TC-002)
 - Type: excluded(no type branch)
 - Normal: TC-010, TC-011
+
+## S4: Interpolated Push Tag prompt and displaced result notice
+
+> Origin: Feature 065-01 (#177)
+> Added: 2026-12-28
+> Status: active
+> Supersedes: -
+> Signature: `t(key: string, ...args: (string | number)[]): string` / `hasMessage(key: string, ...slots: string[]): boolean`
+> Target Path: `web/i18n.ts` (`t`, `hasMessage`)
+> Test File: `tests/web/i18n.test.ts`
+
+Confirm that, with the real dictionaries `l10n/web/web.l10n.en.json` / `l10n/web/web.l10n.ja.json` set to `globalThis.webviewMessages`, `t` renders the two Push Tag strings that carry several arguments. `t` substitutes its arguments as given and does not escape them: the caller escapes names only for dialog question HTML and passes plain text to the status notice. The shared test dictionary in `tests/web/setup.ts` carries the same entries. The bundle values themselves belong to `l10n/web/web.l10n.en.json-test.md` S13 and `l10n/web/web.l10n.ja.json-test.md` S14. Missing messages follow the S1 fallback. Callers check the required placeholders before offering a push.
+
+| Case ID | Input / Precondition                                                                                                       | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                    | Notes                                         |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| TC-012  | Call `t("pushTag.confirm", "v177", "github")` with the real en dictionary and again with the real ja dictionary.           | Normal - interpolated confirmation prompt                                  | Matches with `toBe`: `Push tag v177 to github?` in English and `タグv177をgithubにプッシュしますか？` in Japanese. No `{0}` or `{1}` remains.                      | Tag first, remote second, in both locales.    |
+| TC-013  | Call `t("pushTag.result", "/repo", "v<foo>&\"", "a&b")` with the real en dictionary and again with the real ja dictionary. | Normal - interpolated displaced result notice                              | Matches with `toBe`: `/repo: tag v<foo>&" — a&b` in English and `/repoのタグv<foo>&"：a&b` in Japanese. The arguments appear unescaped and no placeholder remains. | The notice is assigned through `textContent`. |
+| TC-014  | Set the runtime dictionary to `{}`. Check the confirmation template and request the confirmation, Yes and Push labels.     | Exception - missing messages                                               | `hasMessage` returns false for the confirmation. `t` returns the original keys for the missing labels.                                                             | See TC-870 and TC-879 in the main view.       |

@@ -1686,3 +1686,344 @@ describe("origin restore for a dialog opened without a source after its menu clo
     expect(document.activeElement).toBe(sourceElem);
   });
 });
+
+// S11: Push Tag confirmation and remote selector in the real dialog DOM
+// @see docs/testing/perspectives/web/dialogs-test.md
+describe("Push Tag confirmation and remote selector in the real DOM (S11)", () => {
+  const TAG = 'v<foo>&"';
+  const REMOTE = "a&b";
+  const PLACEHOLDER = "Select a remote";
+  let dialogs: typeof import("../../web/dialogs");
+  let confirmed: ReturnType<typeof vi.fn>;
+  let submitted: ReturnType<typeof vi.fn>;
+
+  beforeAll(async () => {
+    dialogs = await import("../../web/dialogs");
+  });
+
+  beforeEach(async () => {
+    // The module-wide identity mock would hide what the real escaping renders.
+    const actualUtils = await vi.importActual<typeof import("../../web/utils")>("../../web/utils");
+    vi.mocked(escapeHtml).mockImplementation(actualUtils.escapeHtml);
+    confirmed = vi.fn();
+    submitted = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.mocked(escapeHtml).mockImplementation((s: string) => s);
+  });
+
+  function openConfirmation(tagName = TAG, remote = REMOTE): void {
+    dialogs.showConfirmationDialog(
+      `Push tag <b><i>${escapeHtml(tagName)}</i></b> to <b><i>${escapeHtml(remote)}</i></b>?`,
+      confirmed,
+      null
+    );
+  }
+
+  /** The caller-side hook: the action follows the selection at once and on input / change. */
+  function syncActionWithSelection(dialogElement: HTMLElement): void {
+    const select = dialogElement.querySelector<HTMLSelectElement>("#dialogInput0")!;
+    const action = dialogElement.querySelector<HTMLButtonElement>("#dialogAction")!;
+    const sync = () => {
+      action.disabled = select.value === "";
+    };
+    sync();
+    select.addEventListener("input", sync);
+    select.addEventListener("change", sync);
+  }
+
+  function openRemoteForm(remotes: string[] = ["github", "origin"], tagName = TAG): void {
+    dialogs.showFormDialog(
+      `Select a remote for tag <b><i>${escapeHtml(tagName)}</i></b>:`,
+      [
+        {
+          type: "select",
+          name: "",
+          options: [
+            { name: PLACEHOLDER, value: "" },
+            ...remotes.map((remote) => ({ name: remote, value: remote }))
+          ],
+          default: ""
+        }
+      ],
+      "Push",
+      submitted,
+      null,
+      syncActionWithSelection
+    );
+  }
+
+  function selectEl(): HTMLSelectElement {
+    return document.getElementById("dialogInput0") as HTMLSelectElement;
+  }
+
+  function actionBtn(): HTMLButtonElement {
+    return document.getElementById("dialogAction") as HTMLButtonElement;
+  }
+
+  function dismissBtn(): HTMLButtonElement {
+    return document.getElementById("dialogDismiss") as HTMLButtonElement;
+  }
+
+  function choose(value: string, eventName: "input" | "change"): void {
+    selectEl().value = value;
+    selectEl().dispatchEvent(new Event(eventName, { bubbles: true }));
+  }
+
+  function pressKey(target: Element, key: string): void {
+    for (const type of ["keydown", "keyup"]) {
+      target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+    }
+  }
+
+  function isOpen(): boolean {
+    return dialogEl.classList.contains("active");
+  }
+
+  // Case: TC-061
+  it("shows the tag and remote names of the confirmation literally (TC-061)", () => {
+    // When: the confirmation opens with names that contain HTML metacharacters
+    openConfirmation();
+
+    // Then: the names are text, escaped exactly once, and create no element
+    expect(document.getElementById("dialogMessage")!.textContent).toBe('Push tag v<foo>&" to a&b?');
+    expect(dialogEl.querySelector("foo")).toBeNull();
+    expect(dialogEl.innerHTML).toContain("v&lt;foo&gt;&amp;");
+    expect(dialogEl.innerHTML).not.toContain("&amp;amp;");
+    expect(dialogEl.querySelector("select")).toBeNull();
+  });
+
+  // Case: TC-061
+  it("shows the selector options literally behind a selected placeholder (TC-061)", () => {
+    // When: the form opens with raw option names
+    openRemoteForm([REMOTE, "x<y>"]);
+
+    // Then: the question and every option carry the raw names as text and value
+    expect(document.getElementById("dialogMessage")!.textContent).toBe(
+      'Select a remote for tag v<foo>&":'
+    );
+    const options = Array.from(selectEl().options);
+    expect(options.map((option) => option.textContent)).toEqual([PLACEHOLDER, REMOTE, "x<y>"]);
+    expect(options.map((option) => option.value)).toEqual(["", REMOTE, "x<y>"]);
+    expect(dialogEl.querySelector("foo")).toBeNull();
+    expect(dialogEl.querySelector("y")).toBeNull();
+
+    // And: nothing but the placeholder is selected
+    expect(selectEl().selectedIndex).toBe(0);
+    expect(selectEl().value).toBe("");
+  });
+
+  // Case: TC-062
+  it("never submits on Enter in the select and submits once from the action button (TC-062)", () => {
+    // Given: the form, whose select holds the initial focus
+    openRemoteForm();
+    expect(document.activeElement).toBe(selectEl());
+
+    // When: Enter is pressed on the select, before and after choosing a name
+    pressKey(selectEl(), "Enter");
+    choose("origin", "change");
+    pressKey(selectEl(), "Enter");
+
+    // Then: nothing is submitted and the dialog stays open
+    expect(submitted).toHaveBeenCalledTimes(0);
+    expect(isOpen()).toBe(true);
+
+    // When: Tab moves to the enabled action button and Enter is pressed there
+    pressKey(selectEl(), "Tab");
+    expect(document.activeElement).toBe(actionBtn());
+    pressKey(actionBtn(), "Enter");
+
+    // Then: the chosen value is submitted once
+    expect(submitted).toHaveBeenCalledTimes(1);
+    expect(submitted).toHaveBeenCalledWith(["origin"]);
+    expect(isOpen()).toBe(false);
+  });
+
+  // Case: TC-062
+  it("focuses No first and confirms once on Enter at Yes (TC-062)", () => {
+    // Given: the confirmation, whose No button holds the initial focus
+    openConfirmation();
+    expect(dismissBtn().textContent).toBe("No");
+    expect(actionBtn().textContent).toBe("Yes");
+    expect(document.activeElement).toBe(dismissBtn());
+
+    // When: Tab moves to Yes and Enter is pressed there
+    pressKey(dismissBtn(), "Tab");
+    expect(document.activeElement).toBe(actionBtn());
+    pressKey(actionBtn(), "Enter");
+
+    // Then: the confirmation runs once
+    expect(confirmed).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+  });
+
+  // Case: TC-063
+  it("keeps a disabled action button inert and out of the Tab cycle (TC-063)", () => {
+    // Given: the form right after opening, with the placeholder selected
+    openRemoteForm();
+    expect(actionBtn().disabled).toBe(true);
+    expect(document.activeElement).toBe(selectEl());
+
+    // When: the disabled button is clicked, receives Enter, and Tab is pressed on the select
+    actionBtn().click();
+    pressKey(actionBtn(), "Enter");
+    pressKey(selectEl(), "Tab");
+
+    // Then: nothing is submitted and Tab skips the button
+    expect(submitted).toHaveBeenCalledTimes(0);
+    expect(isOpen()).toBe(true);
+    expect(document.activeElement).toBe(dismissBtn());
+
+    // When: a name is chosen
+    selectEl().focus();
+    choose("github", "change");
+    pressKey(selectEl(), "Tab");
+
+    // Then: the button is enabled and joins the Tab cycle
+    expect(actionBtn().disabled).toBe(false);
+    expect(document.activeElement).toBe(actionBtn());
+
+    // When: the placeholder is restored
+    selectEl().focus();
+    choose("", "input");
+    pressKey(selectEl(), "Tab");
+
+    // Then: the button is disabled again, leaves the cycle and still does nothing
+    expect(actionBtn().disabled).toBe(true);
+    expect(document.activeElement).toBe(dismissBtn());
+    actionBtn().click();
+    expect(submitted).toHaveBeenCalledTimes(0);
+  });
+
+  // Case: TC-064
+  it.each([
+    { label: "No", dismiss: () => dismissBtn().click() },
+    { label: "Escape", dismiss: () => pressKey(document.activeElement!, "Escape") }
+  ])("closes the confirmation on $label without confirming (TC-064)", ({ dismiss }) => {
+    // Given: the confirmation
+    openConfirmation();
+
+    // When: it is dismissed
+    dismiss();
+
+    // Then: the dialog closes and the callback never ran
+    expect(isOpen()).toBe(false);
+    expect(dialogEl.innerHTML).toBe("");
+    expect(confirmed).toHaveBeenCalledTimes(0);
+  });
+
+  // Case: TC-064
+  it.each([
+    { label: "Cancel before choosing", chosen: "", dismiss: () => dismissBtn().click() },
+    { label: "Cancel after choosing", chosen: "origin", dismiss: () => dismissBtn().click() },
+    {
+      label: "Escape before choosing",
+      chosen: "",
+      dismiss: () => pressKey(document.activeElement!, "Escape")
+    },
+    {
+      label: "Escape after choosing",
+      chosen: "origin",
+      dismiss: () => pressKey(document.activeElement!, "Escape")
+    }
+  ])("closes the form on $label without submitting (TC-064)", ({ chosen, dismiss }) => {
+    // Given: the form, optionally with a remote selected
+    openRemoteForm();
+    expect(dismissBtn().textContent).toBe("Cancel");
+    if (chosen !== "") choose(chosen, "change");
+
+    // When: it is dismissed
+    dismiss();
+
+    // Then: the dialog closes and the callback never ran
+    expect(isOpen()).toBe(false);
+    expect(dialogEl.innerHTML).toBe("");
+    expect(submitted).toHaveBeenCalledTimes(0);
+  });
+
+  // Case: TC-065
+  it.each([
+    {
+      label: "confirmation",
+      open: () => openConfirmation(),
+      callback: () => confirmed
+    },
+    {
+      label: "form with a remote selected",
+      open: () => {
+        openRemoteForm();
+        choose("origin", "change");
+      },
+      callback: () => submitted
+    }
+  ])("ignores the action button of a replaced or closed $label (TC-065)", ({ open, callback }) => {
+    // Given: the dialog is open and its action button is kept
+    open();
+    const staleAction = actionBtn();
+    expect(staleAction.disabled).toBe(false);
+
+    // When: another dialog replaces it and the kept button is clicked
+    const replacementConfirmed = vi.fn();
+    dialogs.showConfirmationDialog("Delete the tag?", replacementConfirmed, null);
+    staleAction.click();
+
+    // Then: the first callback did not run and the replacing dialog is still open
+    expect(callback()).toHaveBeenCalledTimes(0);
+    expect(replacementConfirmed).toHaveBeenCalledTimes(0);
+    expect(isOpen()).toBe(true);
+    expect(document.getElementById("dialogMessage")!.textContent).toBe("Delete the tag?");
+
+    // When: the dialog is opened again, closed programmatically, and its kept button is clicked
+    open();
+    const closedAction = actionBtn();
+    dialogs.hideDialog();
+    closedAction.click();
+
+    // Then: the callback still did not run
+    expect(callback()).toHaveBeenCalledTimes(0);
+    expect(isOpen()).toBe(false);
+  });
+
+  // Case: TC-066
+  it.each([
+    {
+      label: "two clicks",
+      activate: (button: HTMLButtonElement) => {
+        button.click();
+        button.click();
+      }
+    },
+    {
+      label: "Enter followed by a click",
+      activate: (button: HTMLButtonElement) => {
+        pressKey(button, "Enter");
+        button.click();
+      }
+    }
+  ])("submits and confirms once for $label (TC-066)", ({ activate }) => {
+    // Given: the form with a remote selected, so the action is enabled
+    openRemoteForm();
+    choose("github", "change");
+    const pushButton = actionBtn();
+
+    // When: the button is activated twice
+    activate(pushButton);
+
+    // Then: one submission, and the dialog closed with the first activation
+    expect(submitted).toHaveBeenCalledTimes(1);
+    expect(submitted).toHaveBeenCalledWith(["github"]);
+    expect(isOpen()).toBe(false);
+
+    // Given: the confirmation
+    openConfirmation();
+    const yesButton = actionBtn();
+
+    // When: Yes is activated twice
+    activate(yesButton);
+
+    // Then: one confirmation
+    expect(confirmed).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+  });
+});

@@ -45,6 +45,13 @@ body.unableToLoad p {
 #content {
   position: relative;
 }
+/* Long Git diagnostics must leave space for the graph below the notice. */
+#statusNotice.pushTagFailure {
+  max-height: 25vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 #scrollContainer {
   flex: 1;
   overflow-x: auto;

@@ -3,7 +3,12 @@ import { EventEmitter } from "node:events";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import japanese from "../../l10n/bundle.l10n.ja.json";
+
+const translate = vi.hoisted(() => vi.fn((message: string) => message));
+
 vi.mock("vscode", () => ({
+  l10n: { t: translate },
   workspace: {
     getConfiguration: vi.fn(() => ({
       get: vi.fn()
@@ -4903,8 +4908,8 @@ function createChunkedMockProcess(
   options: {
     stdoutChunks?: (Buffer | string)[];
     stderrChunks?: (Buffer | string)[];
-    exitCode?: number;
-    emitError?: boolean;
+    exitCode?: number | null;
+    emitError?: boolean | Error;
   } = {}
 ) {
   const { stdoutChunks = [], stderrChunks = [], exitCode = 0, emitError = false } = options;
@@ -4915,7 +4920,7 @@ function createChunkedMockProcess(
 
   queueMicrotask(() => {
     if (emitError) {
-      proc.emit("error", new Error("spawn error"));
+      proc.emit("error", emitError instanceof Error ? emitError : new Error("spawn error"));
       return;
     }
     for (const chunk of stdoutChunks) {
@@ -6835,5 +6840,523 @@ describe("getFileHistory spawn orchestration (S49)", () => {
       expect(spawnMock).toHaveBeenCalledTimes(3);
       expect(spawnArgs(2)).toEqual(buildLineageQueryArgs(similar.ren, LEG));
     });
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* S65: Push Tag strict remote list, exact tag object read and        */
+/*      pinned-refspec dispatch                                       */
+/* @see docs/testing/perspectives/src/dataSource-test/04-spawn-refname-diff-01.md */
+/* ------------------------------------------------------------------ */
+
+describe("tag push reads and dispatch (S65)", () => {
+  let ds: DataSource;
+  const spawnMock = vi.mocked(cp.spawn);
+  const OID_40 = "e2cbbe918cd5f1c3b8582c712fdee3ad7ee29833";
+  const OID_64 = `${OID_40}0149cce4b8f9302901b0a000`;
+  const IDEOGRAPHIC_SPACE = "\u3000";
+  const REPLACEMENT_CHAR = "\uFFFD";
+  const INVALID_REF_NAME_MESSAGE = "Invalid ref name.";
+  const INVALID_REMOTE_NAME_MESSAGE = "Invalid remote name.";
+  const INVALID_COMMIT_HASH_MESSAGE = "Invalid commit hash.";
+
+  type ProcessSpec = Parameters<typeof createChunkedMockProcess>[0];
+
+  function gitResponds(spec: ProcessSpec) {
+    spawnMock.mockImplementation(() => createChunkedMockProcess(spec));
+  }
+
+  function stdout(text: string | Buffer, exitCode = 0): ProcessSpec {
+    return { stdoutChunks: [text], exitCode };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    translate.mockReset();
+    ds = new DataSource();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Cases: TC-873, TC-877
+  it("reports Git startup errors without exposing paths (TC-873, TC-877)", async () => {
+    const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    gitResponds({ emitError: Object.assign(new Error("/private"), { code: "ENOENT" }) });
+
+    expect(await ds.getTagPushRemotes(REPO)).toBeNull();
+    expect(await ds.getTagPushObjectId(REPO, "v178")).toBeNull();
+    expect(warning.mock.calls).toStrictEqual([
+      ["Git Keizu Push Tag: failed to read remote list (ENOENT)"],
+      ["Git Keizu Push Tag: failed to read tag object (ENOENT)"]
+    ]);
+  });
+
+  // Cases: TC-873, TC-877
+  it("logs failed Git exits without the diagnostic text (TC-873, TC-877)", async () => {
+    const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    gitResponds({ exitCode: 128 });
+    expect(await ds.getTagPushRemotes(REPO)).toBeNull();
+    gitResponds({ ...stdout(`${OID_40}\n`), stderrChunks: ["fatal: /private\n"] });
+    expect(await ds.getTagPushObjectId(REPO, "v178")).toBeNull();
+
+    expect(warning.mock.calls).toStrictEqual([
+      ["Git Keizu Push Tag: failed to read remote list (exit 128)"],
+      ["Git Keizu Push Tag: failed to read tag object (exit 0)"]
+    ]);
+  });
+
+  describe("getTagPushRemotes", () => {
+    // Case: TC-871
+    it.each([
+      {
+        label: "mixed case names",
+        output: "zeta\norigin\nAlpha\n",
+        names: ["Alpha", "origin", "zeta"]
+      },
+      { label: "two lowercase names", output: "zeta\nalpha\n", names: ["alpha", "zeta"] },
+      {
+        label: "a name that differs only by a leading U+3000",
+        output: `github\n${IDEOGRAPHIC_SPACE}github\n`,
+        names: ["github", `${IDEOGRAPHIC_SPACE}github`]
+      }
+    ])(
+      "returns every registered name in default sort order for $label (TC-871)",
+      async (variant) => {
+        // Given: git remote succeeds with LF-terminated names
+        gitResponds(stdout(variant.output));
+
+        // When: the tag push destinations are read
+        const result = await ds.getTagPushRemotes(REPO);
+
+        // Then: the names are neither trimmed, case-folded nor merged
+        expect(result).toEqual(variant.names);
+        expect(spawnMock).toHaveBeenCalledTimes(1);
+        expect(spawnMock).toHaveBeenCalledWith("git", ["remote"], SPAWN_OPTS);
+      }
+    );
+
+    // Case: TC-872
+    it("returns an empty list, not null, when git remote prints nothing (TC-872)", async () => {
+      // Given: a successful read with zero stdout bytes
+      gitResponds({ stdoutChunks: [], exitCode: 0 });
+
+      // When: the tag push destinations are read
+      const result = await ds.getTagPushRemotes(REPO);
+
+      // Then: the empty list stays distinct from a failed read
+      expect(result).toEqual([]);
+      expect(result).not.toBeNull();
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Case: TC-873
+    it.each([
+      { label: "a nonzero exit that still printed a name", spec: stdout("github\n", 128) },
+      {
+        label: "exit 0 with a name and an error",
+        spec: { ...stdout("github\n"), stderrChunks: ["error: incomplete\n"] }
+      },
+      { label: "a spawn error event", spec: { emitError: true } }
+    ])("returns null for $label (TC-873)", async ({ spec }) => {
+      // Given: the read itself fails
+      gitResponds(spec);
+
+      // When: the tag push destinations are read
+      const result = await ds.getTagPushRemotes(REPO);
+
+      // Then: stdout of a failed read is never parsed into a list
+      expect(result).toBeNull();
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Case: TC-874
+    it("returns null when the output is not valid UTF-8 (TC-874)", async () => {
+      const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+      // Given: a successful read whose bytes cannot be decoded
+      gitResponds(stdout(Buffer.from([0x67, 0xff, 0x0a])));
+
+      // When: the tag push destinations are read
+      const result = await ds.getTagPushRemotes(REPO);
+
+      // Then: no name built from a replacement character is offered
+      expect(result).toBeNull();
+      expect(JSON.stringify(result)).not.toContain(REPLACEMENT_CHAR);
+      expect(warning.mock.calls).toStrictEqual([["Git Keizu Push Tag: invalid remote list"]]);
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Case: TC-875
+    it.each([
+      { label: "a duplicated name", output: "github\ngithub\n" },
+      { label: "a missing terminating LF", output: "github\norigin" },
+      {
+        label: "an empty line between names",
+        output: "github\n\norigin\n"
+      },
+      { label: "a lone LF", output: "\n" },
+      {
+        label: "an option-like name after a valid one",
+        output: "github\n-bad\n"
+      },
+      {
+        label: "an invalid ref after a valid name",
+        output: "github\nbad..name\n"
+      }
+    ])("rejects the whole list for $label (TC-875)", async ({ output }) => {
+      const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+      // Given: a successful read with one unusable line
+      gitResponds(stdout(output));
+
+      // When: the tag push destinations are read
+      const result = await ds.getTagPushRemotes(REPO);
+
+      // Then: no shorter list such as ["github"] is returned
+      expect(result).toBeNull();
+      expect(warning.mock.calls).toStrictEqual([["Git Keizu Push Tag: invalid remote list"]]);
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("getTagPushObjectId", () => {
+    // Case: TC-876
+    it.each([
+      { label: "a 40-character ID", oid: OID_40 },
+      { label: "a 64-character ID", oid: OID_64 }
+    ])("returns $label exactly as git printed it for the tag ref (TC-876)", async ({ oid }) => {
+      // Given: show-ref prints one lowercase hex line ending in LF
+      gitResponds(stdout(`${oid}\n`));
+
+      // When: the tag object is read
+      const result = await ds.getTagPushObjectId(REPO, "v/a");
+
+      // Then: the ID is unchanged and the exact ref is read without a peeling suffix
+      expect(result).toBe(oid);
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+      expect(spawnMock).toHaveBeenCalledWith(
+        "git",
+        ["show-ref", "--verify", "--hash", "refs/tags/v/a"],
+        SPAWN_OPTS
+      );
+      expect(spawnedArgs()[0].some((arg) => arg.includes("^{}"))).toBe(false);
+    });
+
+    // Case: TC-877
+    it.each([
+      {
+        label: "a missing ref",
+        spec: {
+          stderrChunks: ["fatal: 'refs/tags/gone' - not a valid ref\n"],
+          exitCode: 128
+        } as ProcessSpec
+      },
+      { label: "a spawn error event", spec: { emitError: true } as ProcessSpec },
+      {
+        label: "exit 0 with an ID and a fatal error",
+        spec: { ...stdout(`${OID_40}\n`), stderrChunks: ["fatal: incomplete\n"] }
+      },
+      { label: "nonhex text", spec: stdout(`${"g".repeat(40)}\n`) },
+      { label: "a 39-character ID", spec: stdout(`${OID_40.slice(0, 39)}\n`) },
+      { label: "two ID lines", spec: stdout(`${OID_40}\n${OID_40}\n`) },
+      { label: "a valid ID without the terminating LF", spec: stdout(OID_40) }
+    ])("returns null for $label (TC-877)", async ({ spec }) => {
+      // Given: the exact tag read fails or prints something that is not one object ID line
+      gitResponds(spec);
+
+      // When: the tag object is read
+      const result = await ds.getTagPushObjectId(REPO, "gone");
+
+      // Then: nothing usable as a push source is returned
+      expect(result).toBeNull();
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("argument shape guards", () => {
+    const notAString = 42 as unknown as string;
+
+    beforeEach(() => {
+      // Any spawn would succeed, so a guard that lets an argument through is visible.
+      gitResponds(stdout(`${OID_40}\n`));
+    });
+
+    // Case: TC-878
+    it.each([
+      { label: "an empty repo", repo: "" },
+      { label: "a non-string repo", repo: notAString }
+    ])("does not read the remote list for $label (TC-878)", async ({ repo }) => {
+      // When: the list read is called with a bad repository argument
+      const result = await ds.getTagPushRemotes(repo);
+
+      // Then: null without spawning git
+      expect(result).toBeNull();
+      expect(spawnMock).toHaveBeenCalledTimes(0);
+    });
+
+    // Case: TC-878
+    it.each([
+      { label: "an empty repo", repo: "", tagName: "v178" },
+      { label: "a non-string repo", repo: notAString, tagName: "v178" },
+      { label: "an empty tag name", repo: REPO, tagName: "" },
+      { label: "a non-string tag name", repo: REPO, tagName: notAString },
+      { label: "a tag name carrying a refspec", repo: REPO, tagName: "v:refs/heads/x" }
+    ])("does not read the tag object for $label (TC-878)", async ({ repo, tagName }) => {
+      // When: the tag read is called with a bad argument
+      const result = await ds.getTagPushObjectId(repo, tagName);
+
+      // Then: null without spawning git
+      expect(result).toBeNull();
+      expect(spawnMock).toHaveBeenCalledTimes(0);
+    });
+
+    // Case: TC-878
+    it.each([
+      {
+        label: "an empty repo",
+        args: ["", "v178", "github", OID_40],
+        message: INVALID_REF_NAME_MESSAGE
+      },
+      {
+        label: "a non-string repo",
+        args: [notAString, "v178", "github", OID_40],
+        message: INVALID_REF_NAME_MESSAGE
+      },
+      {
+        label: "an empty tag name",
+        args: [REPO, "", "github", OID_40],
+        message: INVALID_REF_NAME_MESSAGE
+      },
+      {
+        label: "a non-string tag name",
+        args: [REPO, notAString, "github", OID_40],
+        message: INVALID_REF_NAME_MESSAGE
+      },
+      {
+        label: "a symbol as the tag name",
+        args: [REPO, Symbol("tag") as unknown as string, "github", OID_40],
+        message: INVALID_REF_NAME_MESSAGE
+      },
+      {
+        label: "a tag name carrying a refspec",
+        args: [REPO, "v:refs/heads/x", "github", OID_40],
+        message: INVALID_REF_NAME_MESSAGE
+      },
+      {
+        label: "an empty remote",
+        args: [REPO, "v178", "", OID_40],
+        message: INVALID_REMOTE_NAME_MESSAGE
+      },
+      {
+        label: "a non-string remote",
+        args: [REPO, "v178", notAString, OID_40],
+        message: INVALID_REMOTE_NAME_MESSAGE
+      },
+      {
+        label: "an option-like remote",
+        args: [REPO, "v178", "-bad", OID_40],
+        message: INVALID_REMOTE_NAME_MESSAGE
+      },
+      {
+        label: "a URL as the remote",
+        args: [REPO, "v178", "https://example.com/r.git", OID_40],
+        message: INVALID_REMOTE_NAME_MESSAGE
+      },
+      {
+        label: "a non-string object ID",
+        args: [REPO, "v178", "github", notAString],
+        message: INVALID_COMMIT_HASH_MESSAGE
+      },
+      {
+        label: "a 39-character object ID",
+        args: [REPO, "v178", "github", OID_40.slice(0, 39)],
+        message: INVALID_COMMIT_HASH_MESSAGE
+      },
+      {
+        label: "a nonhex object ID",
+        args: [REPO, "v178", "github", "g".repeat(40)],
+        message: INVALID_COMMIT_HASH_MESSAGE
+      }
+    ])("refuses to push for $label (TC-878)", async ({ args, message }) => {
+      // When: the dispatch is called directly with a bad argument
+      const [repo, tagName, selectedRemote, oid] = args;
+      const result = await ds.pushTag(repo, tagName, selectedRemote, oid);
+
+      // Then: the matching guard message is returned and git is not spawned
+      expect(result).toBe(message);
+      expect(spawnMock).toHaveBeenCalledTimes(0);
+    });
+  });
+
+  // Case: TC-879
+  it("passes the exact arguments and repository to git for both reads and the push (TC-879)", async () => {
+    // Given: a repository with one remote and a resolvable tag
+    const repo = "/repo";
+    setupSpawnRoutes([
+      { matches: isSubcommand("remote"), spec: { stdout: "github\n" } },
+      { matches: isSubcommand("show-ref"), spec: { stdout: `${OID_40}\n` } },
+      {
+        matches: isSubcommand("push"),
+        spec: { stdout: `*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n` }
+      }
+    ]);
+
+    // When: the list, the tag object and the push run in turn
+    const remotes = await ds.getTagPushRemotes(repo);
+    const oid = await ds.getTagPushObjectId(repo, "v178");
+    const status = await ds.pushTag(repo, "v178", "github", OID_40);
+
+    // Then: each ran once in that repository with these arguments only
+    expect(remotes).toEqual(["github"]);
+    expect(oid).toBe(OID_40);
+    expect(status).toBeNull();
+    const options = { cwd: repo, env: { ...process.env, LC_ALL: "C" } };
+    expect(spawnMock.mock.calls).toEqual([
+      ["git", ["remote"], options],
+      ["git", ["show-ref", "--verify", "--hash", "refs/tags/v178"], options],
+      [
+        "git",
+        [
+          "push",
+          "--porcelain",
+          "--no-follow-tags",
+          "--",
+          "github",
+          `${OID_40}^{object}:refs/tags/v178`,
+          "^*/refs/tags/v178",
+          "^refs/remotes/refs/tags/v178/HEAD"
+        ],
+        options
+      ]
+    ]);
+    for (const call of spawnMock.mock.calls) {
+      expect(call[2]).not.toHaveProperty("shell");
+    }
+    const allArgs = spawnedArgs().flat();
+    expect(allArgs).not.toContain("origin");
+    expect(allArgs).not.toContain("--force");
+    expect(allArgs).not.toContain("--set-upstream");
+  });
+
+  // Case: TC-880
+  it("localizes an interrupted push and keeps completed updates (TC-880)", async () => {
+    // Given: Git is terminated by a signal after sending the first copy
+    const output = `To first\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n`;
+    gitResponds({ stdoutChunks: [output], exitCode: null });
+    const key = "Git did not confirm the requested tag destination.";
+    translate.mockReturnValueOnce(japanese[key]);
+
+    // When: the user pushes the verified tag
+    const result = await ds.pushTag(REPO, "v178", "github", OID_40);
+
+    // Then: success at the first destination cannot hide the interruption
+    expect(translate).toHaveBeenCalledWith(key);
+    expect(result).toBe(
+      `Git は指定した送信先にタグがプッシュされたことを確認できませんでした。\nTo first\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]`
+    );
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Case: TC-880
+  it.each([
+    {
+      label: "an unchanged tag",
+      spec: stdout(`=\t${OID_40}^{object}:refs/tags/v178\t[up to date]\nDone\n`),
+      status: null
+    },
+    {
+      label: "two results for the same destination",
+      spec: stdout(
+        `*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n`
+      ),
+      status: expect.stringContaining("Git did not confirm the requested tag destination.")
+    },
+    {
+      label: "a missing update followed by two results for the second destination",
+      spec: stdout(
+        `Done\nTo second\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n`
+      ),
+      status: `Git did not confirm the requested tag destination.\nTo second\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]`
+    },
+    {
+      label: "an incomplete final result",
+      spec: stdout(
+        `*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\n`
+      ),
+      status: `Git did not confirm the requested tag destination.\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]`
+    },
+    {
+      label: "a missing update followed by a confirmed one",
+      spec: stdout(`Done\nTo github\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n`),
+      status: `Git did not confirm the requested tag destination.\nTo github\n*\t${OID_40}^{object}:refs/tags/v178\t[new tag]`
+    },
+    {
+      label: "a new tag and an unchanged tag across two destinations",
+      spec: stdout(
+        `*\t${OID_40}^{object}:refs/tags/v178\t[new tag]\nDone\n=\t${OID_40}^{object}:refs/tags/v178\t[up to date]\nDone\n`
+      ),
+      status: null
+    },
+    {
+      label: "exit 0 without a tag result",
+      spec: stdout("Done\n"),
+      status: "Git did not confirm the requested tag destination."
+    },
+    {
+      label: "exit 0 for a different tag",
+      spec: stdout(`*\t${OID_40}^{object}:refs/tags/v1780\t[new tag]\nDone\n`),
+      status: `Git did not confirm the requested tag destination.\n*\t${OID_40}^{object}:refs/tags/v1780\t[new tag]`
+    },
+    {
+      label: "a fatal error after one successful update",
+      spec: {
+        stdoutChunks: ["To first\n*\t<oid>^{object}:refs/tags/v178\t[new tag]\nDone\n"],
+        stderrChunks: ["fatal: second unavailable\n"],
+        exitCode: 128
+      },
+      status:
+        "fatal: second unavailable\nTo first\n*\t<oid>^{object}:refs/tags/v178\t[new tag]\nDone"
+    },
+    {
+      label: "a rejection reported on stderr",
+      spec: {
+        stderrChunks: [
+          " ! [rejected]        v178 -> v178 (already exists)\nerror: failed to push some refs to 'github'\n"
+        ],
+        exitCode: 1
+      } as ProcessSpec,
+      status:
+        " ! [rejected]        v178 -> v178 (already exists)\nerror: failed to push some refs to 'github'"
+    },
+    { label: "a failure without any output", spec: { exitCode: 1 } as ProcessSpec, status: "" },
+    {
+      label: "a spawn error event",
+      spec: { emitError: true } as ProcessSpec,
+      status: "spawn error"
+    }
+  ])("reports $label as the push status (TC-880)", async ({ spec, status }) => {
+    // Given: the push process ends as described
+    gitResponds(spec);
+
+    // When: the verified tag object is pushed
+    const result = await ds.pushTag(REPO, "v178", "github", OID_40);
+
+    // Then: success requires confirmation for this tag. A silent nonzero exit stays empty.
+    expect(result).toEqual(status);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(spawnMock).toHaveBeenCalledWith(
+      "git",
+      [
+        "push",
+        "--porcelain",
+        "--no-follow-tags",
+        "--",
+        "github",
+        `${OID_40}^{object}:refs/tags/v178`,
+        "^*/refs/tags/v178",
+        "^refs/remotes/refs/tags/v178/HEAD"
+      ],
+      SPAWN_OPTS
+    );
   });
 });

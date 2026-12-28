@@ -2,12 +2,12 @@
 
 > Source: `web/main.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-13T06:44:27Z
+> Generated: 2026-12-28T11:17:38Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 21
-> Total Sections: 76
-> Total Cases: 536
+> Total Sections: 77
+> Total Cases: 547
 
 ## Shards
 
@@ -25,7 +25,7 @@
 | 05-state-response-02.md         | state-response         | 6        | 39    | 2026-10-27   |
 | 06-file-actions-01.md           | file-actions           | 4        | 39    | 2026-12-13   |
 | 07-load-count-01.md             | load-count             | 4        | 23    | 2026-11-23   |
-| 08-request-queue-01.md          | request-queue          | 3        | 21    | 2026-09-29   |
+| 08-request-queue-01.md          | request-queue          | 4        | 32    | 2026-12-28   |
 | 09-branch-cleanup-01.md         | branch-cleanup         | 2        | 12    | 2026-10-27   |
 | 10-file-history-01.md           | file-history           | 3        | 34    | 2026-09-28   |
 | 10-file-history-02.md           | file-history           | 3        | 25    | 2026-12-05   |
@@ -75,6 +75,7 @@
 | Feature 062-01 (PR #114 follow-up)                                   | 05-state-response-02.md, 09-branch-cleanup-01.md                 |
 | Feature 063-01 (worktree file history)                               | 10-file-history-02.md                                            |
 | Feature 064-02 (historical image preview)                            | 06-file-actions-01.md                                            |
+| Feature 065-01 (#177)                                                | 08-request-queue-01.md                                           |
 | フェーズ2 修正 M12 (author-dropdown-merge-options)                   | 05-state-response-02.md                                          |
 | フェーズ2 修正 M12 (author-dropdown-unconditional-rebuild)           | 05-state-response-02.md                                          |
 | フェーズ3 修正 L15 (avatar-raw-email-compare)                        | 05-state-response-02.md                                          |

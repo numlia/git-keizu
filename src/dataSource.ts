@@ -1,6 +1,7 @@
 import * as cp from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:os";
 import * as path from "node:path";
 
 import { Uri } from "vscode";
@@ -34,6 +35,7 @@ import {
 } from "./fileHistory";
 import { DEFAULT_GIT_PATH, resolveGitExecutable } from "./gitExecutable";
 import { GitHistorySearch, gitReadError, type SearchRefs } from "./gitHistorySearch";
+import { t as hostT } from "./i18n";
 import { isSafeGitRefArgument, isSafeRemoteName, isValidRefName } from "./refValidation";
 import {
   BranchCleanupAheadBehind,
@@ -175,6 +177,7 @@ const INVALID_REF_NAME_MESSAGE = "Invalid ref name.";
 const INVALID_REMOTE_NAME_MESSAGE = "Invalid remote name.";
 const GIT_QUERY_FAILED_MESSAGE = "Git command failed.";
 const REFS_HEADS_PREFIX = "refs/heads/";
+export const REFS_TAGS_PREFIX = "refs/tags/";
 const OPTION_ARG_PREFIX = "-";
 const PUSH_REFSPEC_SEPARATOR = ":";
 
@@ -185,9 +188,71 @@ const PUSH_REFSPEC_SEPARATOR = ":";
  */
 type GitQueryResult = { kind: "ok"; stdout: string } | { kind: "error"; status: string };
 
+// Exception messages may include private paths or URLs. Log only known system codes.
+export function warnTagReadFailure(stage: string, error: unknown): void {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  const detail =
+    typeof code === "string" && Object.prototype.hasOwnProperty.call(constants.errno, code)
+      ? code
+      : error instanceof Error
+        ? "Error"
+        : typeof error;
+  process.emitWarning(`Git Keizu Push Tag: failed to read ${stage} (${detail})`);
+}
+
+type GitProcessExit = Extract<GitProcessResult, { kind: "exit" }>;
+
+function commandOutput(raw: string): string {
+  const lines = raw.split(eolRegex);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines.join("\n");
+}
+
+function tagPushStatus(result: GitProcessExit, refspec: string): GitCommandStatus {
+  if (result.code !== null && result.code !== 0) {
+    // A later URL can fail on stderr after porcelain has reported success on stdout.
+    return [result.stderr, result.stdout].map(commandOutput).filter(Boolean).join("\n");
+  }
+  // A negative refspec can filter out the only update while Git still exits 0.
+  // In --porcelain output each destination ends with "Done", even if it sent no ref.
+  const unconfirmed = () => {
+    const message = hostT("Git did not confirm the requested tag destination.");
+    const updates = result.stdout.split(eolRegex).filter((line) => line !== "Done");
+    return [message, commandOutput(result.stderr), ...updates].filter(Boolean).join("\n");
+  };
+  // A signal can interrupt Git after it reported just the first of several destinations.
+  if (result.code === null) return unconfirmed();
+  let completed = false;
+  let confirmed = false;
+  for (const line of result.stdout.split(eolRegex)) {
+    if (line.startsWith(`*\t${refspec}\t`) || line.startsWith(`=\t${refspec}\t`)) {
+      if (confirmed) return unconfirmed();
+      confirmed = true;
+    } else if (line === "Done") {
+      if (!confirmed) return unconfirmed();
+      completed = true;
+      confirmed = false;
+    }
+  }
+  return completed && !confirmed ? null : unconfirmed();
+}
+
 type GitProcessResult =
   | { kind: "error"; error: Error }
   | { kind: "exit"; code: number | null; stdout: string; stdoutBytes: Buffer; stderr: string };
+
+function invalidTagRemoteList(): null {
+  process.emitWarning("Git Keizu Push Tag: invalid remote list");
+  return null;
+}
+
+function warnTagProcessFailure(stage: string, result: GitProcessResult): void {
+  if (result.kind === "error") {
+    warnTagReadFailure(stage, result.error);
+    return;
+  }
+  process.emitWarning(`Git Keizu Push Tag: failed to read ${stage} (exit ${result.code})`);
+}
 
 function successfulGitRead(
   result: GitProcessResult
@@ -1061,8 +1126,98 @@ export class DataSource {
     return this.runGitCommandSpawn(["tag", "-d", tagName], repo);
   }
 
-  public pushTag(repo: string, tagName: string) {
-    return this.runGitCommandSpawn(["push", "origin", tagName], repo);
+  /**
+   * Push one verified tag object to the chosen remote as exactly `refs/tags/<tagName>`.
+   * Git can match a bare object ID to a branch of that name. The ^{object} suffix
+   * makes the source a revision expression and preserves an annotated tag itself.
+   * The explicit destination and --no-follow-tags prevent remapping and extra tags.
+   */
+  public async pushTag(
+    repo: string,
+    tagName: string,
+    selectedRemote: string,
+    oid: string
+  ): Promise<GitCommandStatus> {
+    if (typeof repo !== "string" || repo === "" || typeof tagName !== "string" || tagName === "") {
+      return INVALID_REF_NAME_MESSAGE;
+    }
+    const tagRef = `${REFS_TAGS_PREFIX}${tagName}`;
+    if (!isSafeGitRefArgument(tagRef)) return INVALID_REF_NAME_MESSAGE;
+    if (
+      typeof selectedRemote !== "string" ||
+      !isSafeRemoteName(selectedRemote) ||
+      !isSafeGitRefArgument(selectedRemote)
+    ) {
+      return INVALID_REMOTE_NAME_MESSAGE;
+    }
+    if (typeof oid !== "string" || !FULL_OBJECT_ID.test(oid)) {
+      return INVALID_COMMIT_HASH_MESSAGE;
+    }
+    const refspec = `${oid}^{object}:${tagRef}`;
+    return this.runGitCommandSpawn(
+      [
+        "push",
+        "--porcelain",
+        "--no-follow-tags",
+        "--",
+        selectedRemote,
+        refspec,
+        // Git can expand even a full destination to a different advertised ref.
+        `^*/${tagRef}`,
+        `^refs/remotes/${tagRef}/HEAD`
+      ],
+      repo,
+      (result) => tagPushStatus(result, refspec)
+    );
+  }
+
+  /**
+   * Registered remote names offered as tag push destinations, or `null` when the
+   * list cannot be verified. Unlike the branch lookup, names are never trimmed or
+   * filtered: one unusable line rejects the whole list, so a registration cannot
+   * be hidden or merged with another one.
+   */
+  public async getTagPushRemotes(repo: string): Promise<string[] | null> {
+    if (typeof repo !== "string" || repo === "") return null;
+    const result = await this.spawnGitProcess(["remote"], repo, undefined, false);
+    if (!successfulGitRead(result)) {
+      warnTagProcessFailure("remote list", result);
+      return null;
+    }
+    if (result.stdoutBytes.length === 0) return [];
+    let output: string;
+    try {
+      output = strictUtf8.decode(result.stdoutBytes);
+    } catch {
+      return invalidTagRemoteList();
+    }
+    if (!output.endsWith("\n")) return invalidTagRemoteList();
+    const names = output.slice(0, -1).split("\n");
+    if (
+      new Set(names).size !== names.length ||
+      !names.every((name) => isSafeRemoteName(name) && isSafeGitRefArgument(name))
+    ) {
+      return invalidTagRemoteList();
+    }
+    return names.sort();
+  }
+
+  /**
+   * Object ID the exact tag ref points at, or `null` when it cannot be read.
+   * An annotated tag yields the tag object itself, not the commit it peels to.
+   */
+  public async getTagPushObjectId(repo: string, tagName: string): Promise<string | null> {
+    if (typeof repo !== "string" || repo === "") return null;
+    if (typeof tagName !== "string" || tagName === "") return null;
+    const tagRef = `${REFS_TAGS_PREFIX}${tagName}`;
+    if (!isSafeGitRefArgument(tagRef)) return null;
+    const result = await this.spawnGitProcess(["show-ref", "--verify", "--hash", tagRef], repo);
+    const objectId = successfulGitLine(result);
+    if (objectId === null || !FULL_OBJECT_ID.test(objectId)) {
+      warnTagProcessFailure("tag object", result);
+      return null;
+    }
+    return objectId;
   }
 
   public createBranch(repo: string, branchName: string, commitHash: string) {
@@ -2957,18 +3112,17 @@ export class DataSource {
     return size;
   }
 
-  private async runGitCommandSpawn(args: string[], repo: string): Promise<GitCommandStatus> {
+  private async runGitCommandSpawn(
+    args: string[],
+    repo: string,
+    readStatus?: (result: GitProcessExit) => GitCommandStatus
+  ): Promise<GitCommandStatus> {
     const result = await this.spawnGitProcess(args, repo);
     if (result.kind === "error") {
       return result.error.message.split(eolRegex).join("\n");
     }
-    if (result.code === 0) {
-      return null;
-    }
-    const raw = result.stdout !== "" ? result.stdout : result.stderr !== "" ? result.stderr : "";
-    const lines = raw.split(eolRegex);
-    if (lines[lines.length - 1] === "") lines.pop();
-    return lines.join("\n");
+    if (readStatus) return readStatus(result);
+    return result.code === 0 ? null : commandOutput(result.stdout || result.stderr);
   }
 
   private async runGitQuery(

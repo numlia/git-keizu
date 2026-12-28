@@ -2,6 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../web/dialogs", () => ({
+  // The handler no longer imports hideDialog; the spy makes a reintroduced call observable.
+  hideDialog: vi.fn(),
   showErrorDialog: vi.fn()
 }));
 
@@ -10,14 +12,15 @@ vi.mock("../../web/fileTree", () => ({
 }));
 
 vi.mock("../../web/refMenu", () => ({
+  receivePushTagRemotes: vi.fn(),
   showPushRemoteDialog: vi.fn()
 }));
 
 import type { GitCommitDetails, ResponseLoadCommits, ResponseMessage } from "../../src/types";
-import { showErrorDialog } from "../../web/dialogs";
+import { hideDialog, showErrorDialog } from "../../web/dialogs";
 import { generateGitFileTree } from "../../web/fileTree";
 import { type GitKeizuViewAPI, handleMessage } from "../../web/messageHandler";
-import { showPushRemoteDialog } from "../../web/refMenu";
+import { receivePushTagRemotes, showPushRemoteDialog } from "../../web/refMenu";
 
 function createMockGitKeizuView(): GitKeizuViewAPI {
   return {
@@ -36,6 +39,7 @@ function createMockGitKeizuView(): GitKeizuViewAPI {
     appendCommits: vi.fn(),
     loadFileHistory: vi.fn(),
     loadRepos: vi.fn(),
+    receivePushTagResult: vi.fn(),
     refresh: vi.fn(),
     selectRepo: vi.fn(),
     setShowRecentActions: vi.fn(),
@@ -1512,4 +1516,80 @@ describe("worktree history event routing", () => {
   // Case: TC-103
   it("dispatches revokeWorktreeHistory", () =>
     delivered({ command: "revokeWorktreeHistory", ...key }));
+});
+
+// S26: Push Tag lookup and result replies are delegated without a global hide
+// @see docs/testing/perspectives/web/messageHandler-test/03-git-operation-responses-01.md
+describe("handleMessage Push Tag lookup and result delegation (S26)", () => {
+  const REPO = "/test/repo";
+  let gitKeizu: GitKeizuViewAPI;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gitKeizu = createMockGitKeizuView();
+  });
+
+  /** Calls made to any method of the view, so an unexpected one is counted as well. */
+  function viewCalls(): number {
+    return Object.values(gitKeizu).reduce(
+      (total, method) => total + vi.mocked(method).mock.calls.length,
+      0
+    );
+  }
+
+  it.each([
+    { label: "a list", remotes: ["github", "origin"] },
+    { label: "an empty list", remotes: [] },
+    { label: "a failed lookup", remotes: null }
+  ])("hands a lookup reply with $label to the ref menu (TC-105)", ({ remotes }) => {
+    // Case: TC-105
+    // Given: a remote lookup reply
+    const msg: ResponseMessage = {
+      command: "getPushTagRemotes",
+      repo: REPO,
+      tagName: "v177",
+      requestId: "0c4f3f52-7a51-4f0e-9a43-2f1d6c0b8e11",
+      remotes
+    };
+
+    // When: handleMessage is called
+    handleMessage(msg, gitKeizu);
+
+    // Then: the menu module receives the same message; the view and the dialogs are untouched
+    expect(receivePushTagRemotes).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(receivePushTagRemotes).mock.calls[0][0]).toBe(msg);
+    expect(viewCalls()).toBe(0);
+    expect(hideDialog).toHaveBeenCalledTimes(0);
+    expect(showErrorDialog).toHaveBeenCalledTimes(0);
+  });
+
+  it.each<{ label: string; outcome: { status: string | null } | { reason: "invalidTarget" } }>([
+    { label: "success", outcome: { status: null } },
+    { label: "a rejection", outcome: { status: "rejected" } },
+    { label: "an empty failure output", outcome: { status: "" } },
+    { label: "a request stopped before dispatch", outcome: { reason: "invalidTarget" } }
+  ])("hands a result reply for $label to the view without closing a dialog (TC-106)", (variant) => {
+    // Case: TC-106
+    // Given: a push result reply
+    const msg: ResponseMessage = {
+      command: "pushTag",
+      repo: REPO,
+      tagName: "v177",
+      ...variant.outcome
+    };
+
+    // When: handleMessage is called
+    handleMessage(msg, gitKeizu);
+
+    // Then: only the view's result method receives the same message
+    expect(gitKeizu.receivePushTagResult).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(gitKeizu.receivePushTagResult).mock.calls[0][0]).toBe(msg);
+    expect(viewCalls()).toBe(1);
+
+    // And: the handler itself hides nothing, refreshes nothing and shows no error
+    expect(gitKeizu.refresh).toHaveBeenCalledTimes(0);
+    expect(hideDialog).toHaveBeenCalledTimes(0);
+    expect(showErrorDialog).toHaveBeenCalledTimes(0);
+    expect(receivePushTagRemotes).toHaveBeenCalledTimes(0);
+  });
 });

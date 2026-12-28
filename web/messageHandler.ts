@@ -11,14 +11,15 @@ import type {
   ResponseLoadBranches,
   ResponseLoadCommits,
   ResponseMessage,
+  ResponsePushTag,
   SearchRequestKey,
   WorktreeHistoryEvent,
   WorktreePathViewState
 } from "../src/types";
-import { hideDialog, showErrorDialog } from "./dialogs";
+import { showErrorDialog } from "./dialogs";
 import { generateGitFileTree } from "./fileTree";
 import { t } from "./i18n";
-import { showPushRemoteDialog } from "./refMenu";
+import { receivePushTagRemotes, showPushRemoteDialog } from "./refMenu";
 import { refreshGraphOrDisplayError } from "./utils";
 
 export type RefreshMode = "soft" | "forceRender" | "hard" | "resume";
@@ -39,6 +40,7 @@ export interface GitKeizuViewAPI {
   appendCommits(response: ResponseAppendCommits): void;
   loadFileHistory(response: ResponseFileHistory): void;
   loadRepos(repos: GitRepoSet, lastActiveRepo: string | null): void;
+  receivePushTagResult(msg: ResponsePushTag): void;
   refresh(mode: RefreshMode): void;
   selectRepo(repo: string): void;
   setShowRecentActions(showRecentActions: boolean): void;
@@ -229,9 +231,11 @@ export function handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): 
     case "pushStash":
       refreshOrError(gitKeizu, msg.status, t("error.pushStash"));
       break;
+    case "getPushTagRemotes":
+      receivePushTagRemotes(msg);
+      break;
     case "pushTag":
-      hideDialog();
-      refreshOrError(gitKeizu, msg.status, t("error.pushTag"));
+      gitKeizu.receivePushTagResult(msg);
       break;
     case "removeWorktree":
       if (msg.status !== null) {
