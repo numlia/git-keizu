@@ -1,10 +1,10 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-28T20:18:26+09:00
+> Auto-generated: 2026-12-29T00:40:07+09:00
 > Total sources: 64
 > Total physical files: 114
 > Total sections: 695
-> Total cases: 4149
+> Total cases: 4153
 
 ## Source File -> Perspectives (Forward Lookup)
 
@@ -26,7 +26,7 @@
 | `src/config.ts` | single-file | `archive/src/config-test/2026-05-17-pre-sharding-config-test.md` | 1 | 14 | 79 | 2026-05-02 |
 | `src/config.ts` | sharded | `src/config-test/INDEX.md` | 5 | 20 | 101 | 2026-10-27 |
 | `src/dataSource.ts` | single-file | `archive/src/dataSource-test/2026-05-02-pre-sharding-dataSource-test.md` | 1 | 25 | 149 | 2026-04-04 |
-| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 59 | 413 | 2026-12-28 |
+| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 59 | 416 | 2026-12-28 |
 | `src/diffDocProvider.ts` | single-file | `src/diffDocProvider-test.md` | 1 | 7 | 33 | 2026-07-04 |
 | `src/extension.ts` | single-file | `src/extension-test.md` | 1 | 9 | 41 | 2026-12-13 |
 | `src/extensionState.ts` | single-file | `src/extensionState-test.md` | 1 | 14 | 42 | 2026-07-04 |
@@ -58,7 +58,7 @@
 | `web/findWidget.ts` | single-file | `web/findWidget-test.md` | 1 | 15 | 76 | 2026-11-23 |
 | `web/graph.ts` | single-file | `web/graph-test.md` | 1 | 22 | 94 | 2026-11-22 |
 | `web/historySearch.ts` | single-file | `web/historySearch-test.md` | 1 | 2 | 15 | 2026-11-23 |
-| `web/i18n.ts` | single-file | `web/i18n-test.md` | 1 | 4 | 13 | 2026-12-28 |
+| `web/i18n.ts` | single-file | `web/i18n-test.md` | 1 | 4 | 14 | 2026-12-28 |
 | `web/keyboardNavigation.ts` | single-file | `web/keyboardNavigation-test.md` | 1 | 4 | 54 | 2026-10-07 |
 | `web/main.ts` | single-file | `archive/web/main-test/2026-03-22-pre-sharding-main-test.md` | 1 | 35 | 201 | 2026-03-12 |
 | `web/main.ts` | sharded | `web/main-test/INDEX.md` | 21 | 77 | 547 | 2026-12-28 |

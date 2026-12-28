@@ -2,12 +2,12 @@
 
 > Source: `src/dataSource.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-28T11:17:38Z
+> Generated: 2026-12-28T15:02:00Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 11
 > Total Sections: 59
-> Total Cases: 413
+> Total Cases: 416
 
 ## Shards
 
@@ -17,7 +17,7 @@
 | 01-history-diff-02.md       | history-diff       | 2        | 19    | 2026-11-23   |
 | 02-branch-worktree-01.md    | branch-worktree    | 9        | 47    | 2026-09-13   |
 | 02-branch-worktree-02.md    | branch-worktree    | 5        | 49    | 2026-08-06   |
-| 02-branch-worktree-03.md    | branch-worktree    | 2        | 35    | 2026-12-28   |
+| 02-branch-worktree-03.md    | branch-worktree    | 2        | 38    | 2026-12-28   |
 | 03-author-watch-paths-01.md | author-watch-paths | 8        | 38    | 2026-11-22   |
 | 04-spawn-refname-diff-01.md | spawn-refname-diff | 11       | 58    | 2026-12-28   |
 | 05-git-path-01.md           | git-path           | 1        | 3     | 2026-07-19   |
