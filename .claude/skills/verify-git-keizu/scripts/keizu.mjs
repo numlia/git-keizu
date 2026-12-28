@@ -16,6 +16,7 @@ const POLL_MS = 250;
 const PALETTE_SETTLE_MS = 400;
 const PALETTE_RETRY_MS = 1500;
 const OPEN_COMMAND = "Git Keizu: View Git Keizu";
+const OPEN_COMMAND_JA = "Git Keizu: Git Keizu を表示";
 const STATUS_BAR_TEXT = "Git Keizu";
 /** The graph webview is the frame that holds the commit table. */
 const VIEW_MARKER = "#commitTable";
@@ -320,12 +321,17 @@ async function main() {
           .locator(".statusbar-item", { hasText: STATUS_BAR_TEXT })
           .first()
           .waitFor({ timeout });
+        if (instance.locale === "ja") {
+          const language = await page.locator("html").getAttribute("lang", { timeout });
+          if (language !== "ja") throw new Error(`Expected Japanese workbench, got ${language}`);
+        }
         result = "workbench ready, Git Keizu active";
         break;
       }
       case "palette":
       case "open": {
-        const text = command === "open" ? OPEN_COMMAND : args[0];
+        const openCommand = instance.locale === "ja" ? OPEN_COMMAND_JA : OPEN_COMMAND;
+        const text = command === "open" ? openCommand : args[0];
         await openPalette(page, timeout);
         await page.keyboard.type(text);
         await page.waitForTimeout(PALETTE_SETTLE_MS);
@@ -334,6 +340,12 @@ async function main() {
         if (command === "open") {
           const view = await findView(page, VIEW_TIMEOUT_MS);
           await view.locator(".commit").first().waitFor({ timeout: VIEW_TIMEOUT_MS });
+          if (
+            instance.locale === "ja" &&
+            (await view.locator("html").getAttribute("lang")) !== "ja"
+          ) {
+            throw new Error("Git Keizu did not open in Japanese");
+          }
           result = `view open, ${await view.locator(".commit").count()} commit rows`;
         } else {
           result = `ran "${text}"`;

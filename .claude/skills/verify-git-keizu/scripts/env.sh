@@ -1,11 +1,12 @@
 # Shared paths for the verify-git-keizu scripts. Sourced, not executed.
 # Everything lives under the checkout's .tmp/ (gitignored) unless KEIZU_VERIFY_HOME says otherwise.
+# KEIZU_VERIFY_CACHE may point at an optional shared cache (e.g. ~/.cache) reused across checkouts.
 
 VERIFY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 VERIFY_SKILL_DIR="$(dirname "${VERIFY_SCRIPT_DIR}")"
 REPO_ROOT="$(git -C "${VERIFY_SCRIPT_DIR}" rev-parse --show-toplevel)"
 STATE_ROOT="${KEIZU_VERIFY_HOME:-${REPO_ROOT}/.tmp/verify-git-keizu}"
-CACHE_DIR="${STATE_ROOT}/cache"
+CACHE_DIR="${KEIZU_VERIFY_CACHE:-${STATE_ROOT}/cache}"
 RUNS_DIR="${STATE_ROOT}/runs"
 EVIDENCE_ROOT="${STATE_ROOT}/evidence"
 
