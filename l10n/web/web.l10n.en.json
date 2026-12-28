@@ -225,6 +225,7 @@
   "push.selectRemote": "Select the remote to push to:",
   "push.selectRemoteAction": "Push",
   "pushTag.confirm": "Push tag {0} to {1}?",
+  "Cannot display the tag and destination. Nothing was pushed.": "Cannot display the tag and destination. Nothing was pushed.",
   "pushTag.choose": "Select a remote for tag {0}:",
   "pushTag.placeholder": "Select a remote",
   "pushTag.lookupFailed": "Unable to verify the list of remotes.",

@@ -4332,6 +4332,37 @@ describe("Push Tag through the real menu, dialogs and message handler (S101)", (
     ]);
   });
 
+  // Case: TC-870
+  it.each([
+    { remotes: ["github"], prompt: "" },
+    { remotes: ["github", "origin"], prompt: "" },
+    { remotes: ["github"], prompt: "Push tag {0}?" },
+    { remotes: ["github", "origin"], prompt: "Select a remote" }
+  ])(
+    "stops before submission when $remotes cannot be confirmed with '$prompt' (TC-870)",
+    ({ remotes, prompt }) => {
+      const messages = globalThis.webviewMessages;
+      const key = remotes.length === 1 ? "pushTag.confirm" : "pushTag.choose";
+      globalThis.webviewMessages = prompt ? { ...messages, [key]: prompt } : {};
+      try {
+        loadVisibleTag();
+        choosePushTag(visibleTagBadge());
+        const lookup = lookups()[0];
+        replyTo(lookup, remotes);
+
+        expect(dialogElem().textContent).toContain("Nothing was pushed.");
+        expect(dialogElem().querySelector("#dialogAction, select")).toBeNull();
+        dialogs.hideDialog();
+        globalThis.webviewMessages = messages;
+        replyTo(lookup, remotes);
+        expect(isDialogOpen()).toBe(false);
+        expect(postedMessages("pushTag")).toHaveLength(0);
+      } finally {
+        globalThis.webviewMessages = messages;
+      }
+    }
+  );
+
   // Case: TC-871
   it("takes the same path from a tag listed behind the overflow counter (TC-871)", () => {
     // Given: a tag that is only reachable through the +N list
@@ -4381,17 +4412,19 @@ describe("Push Tag through the real menu, dialogs and message handler (S101)", (
   });
 
   // Case: TC-872
-  it("drops the pending lookup when the repository is left and returned to (TC-872)", async () => {
+  it("drops the pending lookup when the repository is left and returned to (TC-872)", () => {
     // Given: a lookup is pending for the displayed repository
     loadVisibleTag();
     choosePushTag(visibleTagBadge());
     const abandoned = lookups()[0];
     vi.mocked(vscode.postMessage).mockClear();
 
-    // When: another repository is selected and the first one is selected again
-    dispatchMessage({ command: "selectRepo", repo: OTHER_REPO });
-    await restoreTestRepo();
-    settleLoads();
+    // When: both navigations finish without clearing the outbound message history
+    for (const repo of [OTHER_REPO, TEST_REPO]) {
+      dispatchMessage({ command: "selectRepo", repo });
+      loadBranchesResponse(true);
+      loadCommits({ hard: true });
+    }
 
     // Then: returning alone sent neither a lookup nor a push
     expect(lookups()).toHaveLength(0);
@@ -4535,6 +4568,15 @@ describe("Push Tag through the real menu, dialogs and message handler (S101)", (
     { label: "an invalid target", outcome: { reason: "invalidTarget" }, detail: INVALID_TARGET },
     { label: "a failed recheck", outcome: { reason: "lookupFailed" }, detail: LOOKUP_FAILED },
     { label: "a rejection", outcome: { status: "rejected <b>x</b>" }, detail: "rejected <b>x</b>" },
+    {
+      label: "a partial push failure",
+      outcome: {
+        status:
+          "fatal: second unavailable\nTo first\n*\t<oid>^{object}:refs/tags/v178\t[new tag]\nDone"
+      },
+      detail:
+        "fatal: second unavailable\nTo first\n*\t<oid>^{object}:refs/tags/v178\t[new tag]\nDone"
+    },
     { label: "an empty failure output", outcome: { status: "" }, detail: PUSH_TAG_ERROR_TITLE }
   ])(
     "reports $label in the status notice for a repository no longer displayed (TC-879)",
@@ -4561,22 +4603,81 @@ describe("Push Tag through the real menu, dialogs and message handler (S101)", (
     }
   );
 
+  // Case: TC-879
+  it("keeps a displaced failure readable without the result template (TC-879)", () => {
+    const messages = globalThis.webviewMessages;
+    globalThis.webviewMessages = {};
+    try {
+      dispatchMessage({
+        command: "pushTag",
+        repo: OTHER_REPO,
+        tagName: RAW_TAG,
+        status: "rejected"
+      });
+      expect(statusNotice.textContent).toBe(`${OTHER_REPO}: tag ${RAW_TAG} — rejected`);
+      expect(statusNotice.childElementCount).toBe(0);
+      expect(isDialogOpen()).toBe(false);
+    } finally {
+      globalThis.webviewMessages = messages;
+    }
+  });
+
+  // Case: TC-879
+  it("keeps a displaced failure visible through the new repository's first render (TC-879)", async () => {
+    try {
+      dispatchMessage({ command: "selectRepo", repo: OTHER_REPO });
+      loadBranchesResponse(true);
+      vi.clearAllMocks();
+      dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: "v177", status: "rejected" });
+      loadCommits({ hard: true });
+
+      expect(statusNotice.textContent).toBe(`${TEST_REPO}: tag v177 — rejected`);
+      expect(statusNotice.classList.contains("visuallyHidden")).toBe(false);
+      expect(statusNotice.classList.contains("pushTagFailure")).toBe(true);
+      expect(isDialogOpen()).toBe(false);
+      expect(softRefreshes()).toHaveLength(0);
+    } finally {
+      await restoreTestRepo();
+      settleLoads();
+    }
+    expect(statusNotice.textContent).not.toContain("rejected");
+    expect(statusNotice.classList.contains("pushTagFailure")).toBe(false);
+  });
+
+  // Case: TC-879
+  it("clears the visible failure when the same tag succeeds on retry (TC-879)", () => {
+    dialogs.showConfirmationDialog(CONFIRMATION_MESSAGE, vi.fn(), null);
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: "v177", status: "rejected" });
+    dialogs.hideDialog();
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: "v178", status: null });
+    expect(statusNotice.textContent).toBe(`${TEST_REPO}: tag v177 — rejected`);
+
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: "v177", status: null });
+    expect(statusNotice.textContent).toBe("");
+    expect(statusNotice.classList.contains("visuallyHidden")).toBe(true);
+  });
+
   // Case: TC-880
   it("never resends after a missing result and handles a late one on arrival (TC-880)", async () => {
     // Given: a confirmed push whose result does not arrive
     loadVisibleTagAndSettle();
     choosePushTag(visibleTagBadge());
     replyTo(lookups()[0], ["github"]);
-    fire(actionButton(), "click");
-    expect(postedMessages("pushTag")).toHaveLength(1);
-    vi.mocked(vscode.postMessage).mockClear();
+    vi.useFakeTimers();
+    try {
+      fire(actionButton(), "click");
+      expect(postedMessages("pushTag")).toHaveLength(1);
+      vi.mocked(vscode.postMessage).mockClear();
 
-    // When: time passes without a result
-    await flushMicrotasks();
-    flushFrames();
+      // When: all timers scheduled on submission run without a result
+      await vi.runOnlyPendingTimersAsync();
+      flushFrames();
 
-    // Then: nothing is posted while waiting
-    expect(vscode.postMessage).not.toHaveBeenCalled();
+      // Then: nothing is posted while waiting
+      expect(vscode.postMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
 
     // When: the user retries by hand
     choosePushTag(visibleTagBadge());

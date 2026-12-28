@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import english from "../../l10n/web/web.l10n.en.json";
 import japanese from "../../l10n/web/web.l10n.ja.json";
-import { getWebviewLocale, t } from "../../web/i18n";
+import { getWebviewLocale, hasMessage, t } from "../../web/i18n";
 
 const originalMessages = globalThis.webviewMessages;
 const originalLocale = globalThis.webviewLocale;
@@ -1465,6 +1465,9 @@ describe("Push Tag remote selection strings (Feature 065-01)", () => {
     // When: the six new and three reused keys are read
     // Then: the whole values match, so a missing key cannot pass as its own name
     expect(pick(bundle)).toEqual(ENGLISH_VALUES);
+    expect(bundle["Cannot display the tag and destination. Nothing was pushed."]).toBe(
+      "Cannot display the tag and destination. Nothing was pushed."
+    );
     for (const key of ALL_KEYS) {
       expect(placeholderSet(bundle[key]), key).toEqual(PLACEHOLDERS[key]);
     }
@@ -1488,6 +1491,9 @@ describe("Push Tag remote selection strings (Feature 065-01)", () => {
     // When: the six new and three reused keys are read
     // Then: the whole values match, so neither the English text nor the key passes as Japanese
     expect(pick(bundle)).toEqual(JAPANESE_VALUES);
+    expect(bundle["Cannot display the tag and destination. Nothing was pushed."]).toBe(
+      "タグと送信先を表示できないため、プッシュを中止しました。"
+    );
     for (const key of ALL_KEYS) {
       expect(placeholderSet(bundle[key]), key).toEqual(placeholderSet(englishBundle[key]));
     }
@@ -1532,6 +1538,16 @@ describe("Push Tag remote selection strings (Feature 065-01)", () => {
     // Then: the arguments appear as given and no placeholder remains
     expect(result).toBe(variant.expected);
     expect(result).not.toMatch(/\{\d+\}/);
+  });
+
+  // Case: TC-014 (web/i18n-test.md S4)
+  it("leaves missing Push Tag messages to the caller (TC-014)", () => {
+    globalThis.webviewMessages = {};
+
+    expect(hasMessage("pushTag.confirm", "{0}", "{1}")).toBe(false);
+    expect(t("pushTag.confirm", "v177", "github")).toBe("pushTag.confirm");
+    expect(t("dialog.yes")).toBe("dialog.yes");
+    expect(t("push.selectRemoteAction")).toBe("push.selectRemoteAction");
   });
 
   it("keeps the shared test dictionary aligned with the English bundle (TC-012, TC-013)", () => {

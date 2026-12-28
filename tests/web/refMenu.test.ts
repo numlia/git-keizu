@@ -3217,6 +3217,7 @@ describe("Push Tag remote lookup and choose-and-confirm dialog (S28)", () => {
 
   it.each([
     { tagName: "v177", remotes: ["alpha", "zeta"], selected: "zeta" },
+    { tagName: "v177", remotes: ["github", "\u3000github"], selected: "\u3000github" },
     { tagName: 'v<foo>&"', remotes: ["a&b", "origin"], selected: "a&b" }
   ])("sends the raw selected name $selected for tag $tagName (TC-145)", (variant) => {
     // Case: TC-145

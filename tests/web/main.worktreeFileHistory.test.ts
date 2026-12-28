@@ -1066,6 +1066,21 @@ describe("file menu entry on the displayed graph", () => {
     stage(key);
     expect(finish(key)).toEqual(["selected"]);
   });
+  // Cases: TC-847, TC-879
+  it("keeps a newer tag failure visible when depth consent is declined", () => {
+    const key = transfer(19901);
+    expect(elem("dialog").textContent).toContain((20001).toLocaleString());
+    dispatch({ command: "pushTag", repo, tagName: "v177", status: "rejected" });
+    const notice = elem("statusNotice");
+    expect(notice.textContent).toBe(`${repo}: tag v177 — rejected`);
+
+    elem("dialogDismiss").click();
+
+    expect(finish(key)).toEqual(["cancelled"]);
+    expect(notice.textContent).toBe(`${repo}: tag v177 — rejected`);
+    expect(notice.classList.contains("visuallyHidden")).toBe(false);
+  });
+
   // Case: TC-847
   it("preserves the active file when depth consent is declined after accepting a reveal", () => {
     const a = begin();

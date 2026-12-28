@@ -9,7 +9,7 @@ import {
   showRefInputDialog,
   showSelectDialog
 } from "./dialogs";
-import { t } from "./i18n";
+import { hasMessage, t } from "./i18n";
 import { buildMergeMenuItem } from "./mergeDialog";
 import { type BranchPathMode, PathHighlightMode } from "./pathHighlight";
 import { ELLIPSIS, escapeHtml, sendMessage, svgIcons } from "./utils";
@@ -101,7 +101,16 @@ export function receivePushTagRemotes(msg: ResponseGetPushTagRemotes): void {
   }
 }
 
+function showPushTagPromptError(): void {
+  showErrorDialog(
+    t("Push Tag"),
+    t("Cannot display the tag and destination. Nothing was pushed."),
+    null
+  );
+}
+
 function showPushTagConfirmationDialog(repo: string, tagName: string, remote: string): void {
+  if (!hasMessage("pushTag.confirm", "{0}", "{1}")) return showPushTagPromptError();
   showConfirmationDialog(
     t(
       "pushTag.confirm",
@@ -118,6 +127,7 @@ function showPushTagConfirmationDialog(repo: string, tagName: string, remote: st
 // No remote is preselected: the action stays disabled until the user picks one of the
 // offered names, and the placeholder disables it again.
 function showPushTagRemoteDialog(repo: string, tagName: string, remotes: string[]): void {
+  if (!hasMessage("pushTag.choose", "{0}")) return showPushTagPromptError();
   const isOffered = (value: string) => value !== "" && remotes.includes(value);
   showFormDialog(
     t("pushTag.choose", `<b><i>${escapeHtml(tagName)}</i></b>`),

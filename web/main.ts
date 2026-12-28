@@ -47,7 +47,7 @@ import { FindWidget } from "./findWidget";
 import { Graph } from "./graph";
 import { HistoryColumnSizing } from "./historyColumnSizing";
 import type { SearchEnd, UnreadMatch } from "./historySearch";
-import { t } from "./i18n";
+import { hasMessage, t } from "./i18n";
 import {
   beginFocusUpdate,
   captureFocusOrigin,
@@ -201,6 +201,8 @@ const DETACHED_WORKTREE_CLASS = "detachedWorktree";
 const STASH_HASH_ATTRIBUTE = "data-stash-hash";
 const STASH_BADGE_CLASS = "stash";
 const COMMIT_ROW_SELECTOR = ".commit";
+
+type PushTagNotice = Pick<GG.ResponsePushTag, "repo" | "tagName">;
 
 type PendingCommitLoad = {
   forceRender: boolean;
@@ -434,6 +436,7 @@ class GitKeizuView {
   private avatars: AvatarImageCollection = {};
   private selectedBranches: string[] = [];
   private currentRepo!: string;
+  private pushTagNotice?: PushTagNotice;
 
   private graph: Graph;
   private refOverflow: RefOverflowController;
@@ -1490,7 +1493,8 @@ class GitKeizuView {
     }
     this.pathHighlight.onCommitsChanged();
     this.render(local);
-    if (!local && !this.pendingWorktree)
+    // A previous repository's push can fail while this graph is still loading.
+    if (!local && !this.pendingWorktree && !this.pushTagNotice)
       this.announceStatus(
         this.commits.length === 0
           ? t(STATUS_KEY_NO_COMMITS)
@@ -1622,7 +1626,7 @@ class GitKeizuView {
       this.worktreeSession.cancel(pending.key);
       this.pendingWorktree = undefined;
       this.closeWorktreeConfirmation();
-      this.announceStatus("");
+      this.clearWorktreeStatus();
       this.scheduleInactiveWorktreeExit();
       return;
     }
@@ -1816,11 +1820,16 @@ class GitKeizuView {
     dismiss?.();
   }
 
+  private clearWorktreeStatus(): void {
+    // A tag push may have failed while the history confirmation was open.
+    if (!this.pushTagNotice) this.announceStatus("");
+  }
+
   private stopWorktreeReveal(reason: "changed" | "error" | "end" | "cancelled"): void {
     const pending = this.pendingWorktree;
     if (!pending) return;
     this.finishWorktreeHistory(pending.key, "cancelled");
-    if (reason === "cancelled") this.announceStatus("");
+    if (reason === "cancelled") this.clearWorktreeStatus();
     else
       this.announceStatus(
         t(
@@ -1933,7 +1942,7 @@ class GitKeizuView {
     this.worktreeSession.cancel(key);
     this.pendingWorktree = undefined;
     this.closeWorktreeConfirmation();
-    if (outcome === "selected") this.announceStatus("");
+    if (outcome === "selected") this.clearWorktreeStatus();
     else this.scheduleInactiveWorktreeExit();
     this.dismissedWorktree = key.invocationId;
     sendMessage({
@@ -1975,7 +1984,7 @@ class GitKeizuView {
     this.armedWorktree = undefined;
     this.pendingWorktree = undefined;
     this.closeWorktreeConfirmation();
-    this.announceStatus("");
+    this.clearWorktreeStatus();
     this.dismissedWorktree = invocationId;
     this.scheduleInactiveWorktreeExit();
     sendMessage({
@@ -2249,6 +2258,7 @@ class GitKeizuView {
 
   /* Refresh */
   public refresh(mode: RefreshMode) {
+    if (mode === "hard" && this.pushTagNotice) this.announceStatus("");
     if (this.reloadWorktreeBase) {
       this.reloadWorktreeBase();
       return;
@@ -2283,7 +2293,11 @@ class GitKeizuView {
   public receivePushTagResult(msg: GG.ResponsePushTag): void {
     const displayed = msg.repo === this.currentRepo;
     if (msg.reason === undefined && msg.status === null) {
-      if (displayed) this.refresh("soft");
+      if (displayed) {
+        if (this.pushTagNotice?.repo === msg.repo && this.pushTagNotice.tagName === msg.tagName)
+          this.announceStatus("");
+        this.refresh("soft");
+      }
       return;
     }
     const title = t("error.pushTag");
@@ -2294,7 +2308,13 @@ class GitKeizuView {
     if (displayed && !isDialogActive()) {
       showErrorDialog(title, detail || null, null);
     } else {
-      this.announceStatus(t("pushTag.result", msg.repo, msg.tagName, detail || title), true);
+      const notice = hasMessage("pushTag.result", "{0}", "{1}", "{2}")
+        ? t("pushTag.result", msg.repo, msg.tagName, detail || title)
+        : `${msg.repo}: tag ${msg.tagName} — ${detail || title}`;
+      this.announceStatus(notice, true, {
+        repo: msg.repo,
+        tagName: msg.tagName
+      });
     }
   }
 
@@ -3459,11 +3479,14 @@ class GitKeizuView {
   }
 
   // Polite notices live outside the graph, so a re-render never re-reads the whole list (R4.8).
-  private announceStatus(text: string, visible = false) {
+  private announceStatus(text: string, visible = false, pushTagNotice?: PushTagNotice) {
+    this.pushTagNotice = pushTagNotice;
     const notice = document.getElementById(STATUS_NOTICE_ID);
     if (notice !== null) {
       notice.classList.toggle("visuallyHidden", !visible);
+      notice.classList.toggle("pushTagFailure", pushTagNotice !== undefined);
       notice.textContent = text;
+      if (pushTagNotice) notice.scrollTop = 0;
     }
   }
 

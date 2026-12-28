@@ -225,6 +225,7 @@
   "push.selectRemote": "プッシュ先のリモートを選択してください:",
   "push.selectRemoteAction": "プッシュ",
   "pushTag.confirm": "タグ{0}を{1}にプッシュしますか？",
+  "Cannot display the tag and destination. Nothing was pushed.": "タグと送信先を表示できないため、プッシュを中止しました。",
   "pushTag.choose": "タグ{0}のプッシュ先を選択してください。",
   "pushTag.placeholder": "リモートを選択",
   "pushTag.lookupFailed": "リモートの一覧を確認できません。",
