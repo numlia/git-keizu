@@ -1,7 +1,9 @@
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
-import * as ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   BranchCleanupAheadBehind,
@@ -1519,44 +1521,84 @@ describe("file history message and entry contract (S9)", () => {
   });
 });
 
-// S10: RequestRemoveWorktree のブランチ削除要求 union（Compiler API 意味診断）
+// S10: RequestRemoveWorktree のブランチ削除要求 union（tsc の意味診断）
 // @see docs/testing/perspectives/src/types-test.md
 describe("RequestRemoveWorktree branch-deletion union (S10)", () => {
+  interface ContractDiagnostic {
+    code: number;
+    fileName: string | undefined;
+  }
+
   const TYPES_PATH = resolve(process.cwd(), "src/types.ts");
-  const VIRTUAL_PATH = resolve(process.cwd(), "tests/src/removeWorktreeContract.virtual.ts");
-  const COMPILER_OPTIONS: ts.CompilerOptions = {
+  const TYPESCRIPT_ROOT = resolve(process.cwd(), "node_modules/typescript");
+  const CONTRACT_FILE_NAME = "removeWorktreeContract.ts";
+  const COMPILER_OPTIONS = {
     strict: true,
     noEmit: true,
-    target: ts.ScriptTarget.ES2020,
-    module: ts.ModuleKind.CommonJS,
-    moduleResolution: ts.ModuleResolutionKind.Node10,
+    target: "es2020",
+    module: "commonjs",
     types: []
   };
   const NOT_ASSIGNABLE_ERROR_CODE = 2322;
+  const DIAGNOSTIC_PATTERN = /^(?:(.+)\(\d+,\d+\): )?error TS(\d+): /;
+  let contractDir: string;
+  let contractPath: string;
 
-  function diagnoseRemoveWorktreeRequest(preamble: string, literal: string): ts.Diagnostic[] {
+  beforeEach(() => {
+    contractDir = mkdtempSync(join(tmpdir(), "git-keizu-s10-"));
+    contractPath = join(contractDir, CONTRACT_FILE_NAME);
+  });
+
+  afterEach(() => {
+    rmSync(contractDir, { recursive: true, force: true });
+  });
+
+  // The typescript package stopped exposing the Compiler API in 7.0, so the
+  // contract is checked with the tsc executable that the package ships.
+  function resolveTscPath(): string {
+    const manifest = JSON.parse(readFileSync(join(TYPESCRIPT_ROOT, "package.json"), "utf8"));
+    return resolve(TYPESCRIPT_ROOT, manifest.bin.tsc);
+  }
+
+  function diagnoseRemoveWorktreeRequest(preamble: string, literal: string): ContractDiagnostic[] {
+    const typesModule = JSON.stringify(TYPES_PATH.replace(/\.ts$/, ""));
     const source = [
-      'import type { RequestMessage, RequestRemoveWorktree } from "../../src/types";',
+      `import type { RequestMessage, RequestRemoveWorktree } from ${typesModule};`,
       preamble,
       `export const request: RequestRemoveWorktree = ${literal};`,
       "export const message: RequestMessage = request;",
       ""
     ].join("\n");
-    const host = ts.createCompilerHost(COMPILER_OPTIONS);
-    const fileExists = host.fileExists;
-    const readFile = host.readFile;
-    const getSourceFile = host.getSourceFile;
-    host.fileExists = (fileName) => fileName === VIRTUAL_PATH || fileExists(fileName);
-    host.readFile = (fileName) => (fileName === VIRTUAL_PATH ? source : readFile(fileName));
-    host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) =>
-      fileName === VIRTUAL_PATH
-        ? ts.createSourceFile(fileName, source, languageVersion)
-        : getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
-    const program = ts.createProgram([VIRTUAL_PATH], COMPILER_OPTIONS, host);
-    expect(program.getSourceFile(TYPES_PATH)).toBeDefined();
-    return ts
-      .getPreEmitDiagnostics(program)
-      .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
+    writeFileSync(contractPath, source);
+    writeFileSync(
+      join(contractDir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: COMPILER_OPTIONS, files: [CONTRACT_FILE_NAME] })
+    );
+    const result = spawnSync(
+      process.execPath,
+      [resolveTscPath(), "-p", contractDir, "--pretty", "false", "--listFiles"],
+      { cwd: contractDir, encoding: "utf8" }
+    );
+    if (result.error !== undefined) {
+      throw result.error;
+    }
+    const lines = result.stdout.split(/\r?\n/);
+    const diagnostics = lines.flatMap((line) => {
+      const match = DIAGNOSTIC_PATTERN.exec(line);
+      return match === null
+        ? []
+        : [
+            {
+              code: Number(match[2]),
+              fileName: match[1] === undefined ? undefined : resolve(contractDir, match[1])
+            }
+          ];
+    });
+    if (result.status !== 0 && diagnostics.length === 0) {
+      throw new Error(`tsc exited with ${result.status}: ${result.stdout}${result.stderr}`);
+    }
+    expect(lines.map((line) => resolve(line))).toContain(TYPES_PATH);
+    return diagnostics;
   }
 
   it("accepts the detached payload without a branch name (TC-122)", () => {
@@ -1598,7 +1640,7 @@ describe("RequestRemoveWorktree branch-deletion union (S10)", () => {
 
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0].code).toBe(NOT_ASSIGNABLE_ERROR_CODE);
-    expect(diagnostics[0].file?.fileName).toBe(VIRTUAL_PATH);
+    expect(diagnostics[0].fileName).toBe(contractPath);
   });
 
   it("accepts deleteBranch: true with a branch name (TC-126)", () => {

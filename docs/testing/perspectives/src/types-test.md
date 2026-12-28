@@ -449,7 +449,7 @@ Covers the contract that the types in implementation plan §3.4 join the message
 
 **Failure/normal ratio (smoke detector)**: 0 normal cases, 10 failure cases (TC-112 to TC-121). As with S2 to S8, this section only targets type contracts and has no normal runtime path, so confirmed that 0 normal cases is not a gap in the inventory.
 
-## S10: The branch deletion request union of RequestRemoveWorktree (Compiler API semantic diagnostics)
+## S10: The branch deletion request union of RequestRemoveWorktree (tsc semantic diagnostics)
 
 > Origin: Feature 053 (detached-worktree-menu) (light-spec-plan)
 > Added: 2026-09-13
@@ -459,26 +459,26 @@ Covers the contract that the types in implementation plan §3.4 join the message
 > Target Path: `src/types.ts:665-679`
 > Test File: `tests/src/types.test.ts`
 
-Checks the real `src/types.ts` with the helper from implementation plan §3.9. A check using only `@ts-expect-error` is not covered by `pnpm run typecheck`, so it was not adopted. Runtime checks belong to `src/gitGraphView-test/03-worktree-actions-01.md` S41.
+Checks the real `src/types.ts` with the helper from implementation plan §3.9. The helper writes the contract file to a temporary directory and runs the `tsc` executable of the installed `typescript` package, because the package stopped exposing the Compiler API in 7.0. A check using only `@ts-expect-error` is not covered by `pnpm run typecheck`, so it was not adopted. Runtime checks belong to `src/gitGraphView-test/03-worktree-actions-01.md` S41.
 
 | Case ID | Input / Precondition                                                                                                                                                              | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                        | Notes |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----- |
-| TC-122  | literal `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8", deleteBranch: false }`                                                                                | Normal - detached payload accepted                                         | 0 Error diagnostics (across all files). `program.getSourceFile(TYPES_PATH)` is defined | -     |
+| TC-122  | literal `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8", deleteBranch: false }`                                                                                | Normal - detached payload accepted                                         | 0 Error diagnostics (across all files). The `--listFiles` output includes `TYPES_PATH` | -     |
 | TC-123  | `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8" }`                                                                                                             | Boundary - deleteBranch and branchName omitted                             | 0 Error diagnostics                                                                    | -     |
 | TC-124  | preamble `const flag: boolean = Math.random() > 0.5;`, literal `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8", branchName: "feature/x", deleteBranch: flag }` | Normal - legacy sender with boolean variable                               | 0 Error diagnostics                                                                    | -     |
-| TC-125  | `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8", deleteBranch: true }`                                                                                         | Validation - branchName required when deleting                             | 1 Error diagnostic, with `code` `2322` and `file.fileName` `VIRTUAL_PATH`              | -     |
+| TC-125  | `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8", deleteBranch: true }`                                                                                         | Validation - branchName required when deleting                             | 1 Error diagnostic, with `code` `2322` and `fileName` equal to the contract file path  | -     |
 | TC-126  | `{ command: "removeWorktree", repo: "/r", worktreePath: "/tmp/wt8", deleteBranch: true, branchName: "feature/x" }`                                                                | Normal - explicit delete accepted                                          | 0 Error diagnostics                                                                    | -     |
 
 ### Failure-source inventory (include-or-justify) — added for Feature 053 (S10)
 
-| Failure source                                | Covering case or reason for exclusion                                            |
-| --------------------------------------------- | -------------------------------------------------------------------------------- |
-| Rejecting the detached form                   | TC-122                                                                           |
-| Rejecting the omitted form                    | TC-123                                                                           |
-| Rejecting existing senders                    | TC-124                                                                           |
-| Accepting `true` with the name missing        | TC-125                                                                           |
-| Rejecting the explicit form                   | TC-126                                                                           |
-| Treating a module resolution error as success | The `getSourceFile` check in TC-122 and the 0-diagnostics check across all files |
+| Failure source                                | Covering case or reason for exclusion                                              |
+| --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Rejecting the detached form                   | TC-122                                                                             |
+| Rejecting the omitted form                    | TC-123                                                                             |
+| Rejecting existing senders                    | TC-124                                                                             |
+| Accepting `true` with the name missing        | TC-125                                                                             |
+| Rejecting the explicit form                   | TC-126                                                                             |
+| Treating a module resolution error as success | The `--listFiles` check in every case and the 0-diagnostics check across all files |
 
 **Failure-category coverage (diversity floor)**:
 
