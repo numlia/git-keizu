@@ -1424,6 +1424,539 @@ describe("push against a real repository", () => {
   });
 });
 
+// S66: Push Tag delivers the selected tag object to the selected remote only (real Git)
+// @see docs/testing/perspectives/src/dataSource-test/02-branch-worktree-03.md
+describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
+  type RefMap = Record<string, string>;
+
+  interface TagPushFixture {
+    root: string;
+    repo: string;
+    /** Every bare repository of the case by name, registered as a remote or not. */
+    bares: Record<string, string>;
+  }
+
+  interface RepositoryState {
+    local: RefMap;
+    bares: Record<string, RefMap>;
+    head: string;
+    headCommit: string;
+    config: string[];
+  }
+
+  const spawnMock = vi.mocked(cp.spawn);
+  const roots: string[] = [];
+  let ds: DataSource;
+
+  beforeEach(() => {
+    // Only the configuration written into each temporary repository applies, and only
+    // the local file transport is allowed.
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+    vi.stubEnv("GIT_CONFIG_COUNT", "0");
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+    vi.stubEnv("GIT_TERMINAL_PROMPT", "0");
+    ds = new DataSource();
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
+  });
+
+  /**
+   * One working repository with a single commit on `main` plus one fresh local bare
+   * repository per name. Hooks are pointed at an empty directory everywhere.
+   */
+  async function createTagPushFixture(
+    registered: string[],
+    unregistered: string[] = []
+  ): Promise<TagPushFixture> {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-keizu-065-"));
+    roots.push(root);
+    const repo = path.join(root, "repo");
+    const noHooks = path.join(root, "no-hooks");
+    await fs.mkdir(repo);
+    await fs.mkdir(noHooks);
+    git(repo, ["init", "-b", MAIN_BRANCH, "."]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    git(repo, ["config", "user.name", "Test User"]);
+    git(repo, ["config", "commit.gpgsign", "false"]);
+    git(repo, ["config", "tag.gpgsign", "false"]);
+    git(repo, ["config", "core.hooksPath", noHooks]);
+    git(repo, ["commit", "--allow-empty", "-m", "c1"]);
+    const bares: Record<string, string> = {};
+    for (const name of [...registered, ...unregistered]) {
+      const bare = path.join(root, `${name}.git`);
+      git(root, ["init", "--bare", "-b", MAIN_BRANCH, bare]);
+      git(bare, ["config", "core.hooksPath", noHooks]);
+      bares[name] = bare;
+    }
+    for (const name of registered) {
+      git(repo, ["remote", "add", name, bares[name]]);
+    }
+    return { root, repo, bares };
+  }
+
+  /** Publish `main` to the remote and make it the upstream of the local branch. */
+  function trackMain(fixture: TagPushFixture, remote: string): void {
+    git(fixture.repo, [
+      "push",
+      "--quiet",
+      "--set-upstream",
+      remote,
+      `refs/heads/${MAIN_BRANCH}:refs/heads/${MAIN_BRANCH}`
+    ]);
+  }
+
+  function commit(fixture: TagPushFixture, message: string): string {
+    git(fixture.repo, ["commit", "--allow-empty", "-m", message]);
+    return git(fixture.repo, ["rev-parse", "HEAD"]);
+  }
+
+  function refMap(gitDir: string): RefMap {
+    const output = listRefs(gitDir);
+    if (output === "") return {};
+    return Object.fromEntries(
+      output.split("\n").map((line) => {
+        const separator = line.lastIndexOf(" ");
+        return [line.slice(0, separator), line.slice(separator + 1)];
+      })
+    );
+  }
+
+  /** Full ref maps of every repository of the case plus HEAD and the local configuration. */
+  function captureState(fixture: TagPushFixture): RepositoryState {
+    return {
+      local: refMap(fixture.repo),
+      bares: Object.fromEntries(
+        Object.entries(fixture.bares).map(([name, bare]) => [name, refMap(bare)])
+      ),
+      head: git(fixture.repo, ["rev-parse", "--symbolic-full-name", "HEAD"]),
+      headCommit: git(fixture.repo, ["rev-parse", "HEAD"]),
+      config: git(fixture.repo, ["config", "--local", "--list"]).split("\n").sort()
+    };
+  }
+
+  function withBareRef(
+    state: RepositoryState,
+    remote: string,
+    refName: string,
+    objectId: string
+  ): RepositoryState {
+    return {
+      ...state,
+      bares: { ...state.bares, [remote]: { ...state.bares[remote], [refName]: objectId } }
+    };
+  }
+
+  /** The command line the extension ran before the fix: `git push origin <short name>`. */
+  function oldPushTagCommand(fixture: TagPushFixture, tagName: string) {
+    const result = cp.spawnSync("git", ["push", "origin", tagName], {
+      cwd: fixture.repo,
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" }
+    });
+    return { status: result.status, stderr: result.stderr };
+  }
+
+  /** The corrected flow: read the exact tag object once, then push that object. */
+  async function pushResolvedTag(fixture: TagPushFixture, tagName: string, remote: string) {
+    const oid = await ds.getTagPushObjectId(fixture.repo, tagName);
+    if (oid === null) {
+      throw new Error(`Expected refs/tags/${tagName} to resolve.`);
+    }
+    return { oid, status: await ds.pushTag(fixture.repo, tagName, remote, oid) };
+  }
+
+  function pushInvocations() {
+    return spawnMock.mock.calls.filter((call) => (call[1] as string[])[0] === "push");
+  }
+
+  describe("R1: the only remote is not named origin", () => {
+    async function createR1Fixture() {
+      const fixture = await createTagPushFixture(["github"], ["unregistered"]);
+      trackMain(fixture, "github");
+      git(fixture.repo, ["tag", "-a", "v177", "-m", "release v177"]);
+      return fixture;
+    }
+
+    // Case: TC-881
+    it("baseline: the old command fails because origin is not registered (TC-881)", async () => {
+      // Given: only github is registered and main tracks github/main
+      const fixture = await createR1Fixture();
+      const before = captureState(fixture);
+      expect(before.bares).toEqual({
+        github: { [`refs/heads/${MAIN_BRANCH}`]: before.headCommit },
+        unregistered: {}
+      });
+
+      // When: the pre-fix command line is run
+      const result = oldPushTagCommand(fixture, "v177");
+
+      // Then: Git stops on the missing remote and no repository changes
+      expect(result.status).toBe(128);
+      expect(result.stderr).toContain("'origin' does not appear to be a git repository");
+      expect(captureState(fixture)).toEqual(before);
+    });
+
+    // Case: TC-881
+    it("delivers the annotated tag object to github alone (TC-881)", async () => {
+      // Given: the same configuration in an independent fixture, HEAD attached
+      const fixture = await createR1Fixture();
+      const tagObject = git(fixture.repo, ["rev-parse", "refs/tags/v177"]);
+      const peeledCommit = git(fixture.repo, ["rev-parse", "refs/tags/v177^{commit}"]);
+      expect(git(fixture.repo, ["cat-file", "-t", tagObject])).toBe("tag");
+      expect(tagObject).not.toBe(peeledCommit);
+      const before = captureState(fixture);
+      expect(before.head).toBe(`refs/heads/${MAIN_BRANCH}`);
+      expect(before.config).toContain(`branch.${MAIN_BRANCH}.remote=github`);
+
+      // When: the tag is resolved and pushed to the chosen remote
+      const { oid, status } = await pushResolvedTag(fixture, "v177", "github");
+
+      // Then: github gains exactly the tag ref at the tag object, not the peeled commit
+      expect(oid).toBe(tagObject);
+      expect(status).toBeNull();
+      expect(captureState(fixture)).toEqual(
+        withBareRef(before, "github", "refs/tags/v177", tagObject)
+      );
+    });
+  });
+
+  describe("R2: origin exists but github is the chosen remote", () => {
+    async function createR2Fixture() {
+      const fixture = await createTagPushFixture(["github", "origin"]);
+      trackMain(fixture, "github");
+      git(fixture.repo, ["config", "remote.pushDefault", "github"]);
+      git(fixture.repo, ["tag", "v178"]);
+      return fixture;
+    }
+
+    // Case: TC-882
+    it("baseline: the old command sends the tag to origin despite the defaults (TC-882)", async () => {
+      // Given: upstream and remote.pushDefault both point to github; no bare has the tag
+      const fixture = await createR2Fixture();
+      const before = captureState(fixture);
+      expect(before.bares.github).not.toHaveProperty("refs/tags/v178");
+      expect(before.bares.origin).toEqual({});
+
+      // When: the pre-fix command line is run
+      const result = oldPushTagCommand(fixture, "v178");
+
+      // Then: the push succeeds and only origin gains the tag
+      expect(result.status).toBe(0);
+      expect(captureState(fixture)).toEqual(
+        withBareRef(before, "origin", "refs/tags/v178", before.headCommit)
+      );
+    });
+
+    // Case: TC-882
+    it("delivers the lightweight tag to github alone (TC-882)", async () => {
+      // Given: the same configuration in an independent fixture, HEAD attached
+      const fixture = await createR2Fixture();
+      const before = captureState(fixture);
+      expect(before.head).toBe(`refs/heads/${MAIN_BRANCH}`);
+      expect(before.config).toContain("remote.pushdefault=github");
+      expect(before.bares.github).not.toHaveProperty("refs/tags/v178");
+      expect(before.bares.origin).toEqual({});
+
+      // When: the tag is resolved and pushed to github
+      const { oid, status } = await pushResolvedTag(fixture, "v178", "github");
+
+      // Then: only github gains the tag at the local ID, which is the commit
+      expect(oid).toBe(before.headCommit);
+      expect(status).toBeNull();
+      expect(captureState(fixture)).toEqual(
+        withBareRef(before, "github", "refs/tags/v178", before.headCommit)
+      );
+    });
+  });
+
+  describe("R3: a branch shares the tag name and push settings redirect", () => {
+    async function createR3Fixture() {
+      const fixture = await createTagPushFixture(["github", "origin"]);
+      const firstCommit = git(fixture.repo, ["rev-parse", "HEAD"]);
+      trackMain(fixture, "github");
+      const tagCommit = commit(fixture, "c2");
+      git(fixture.repo, ["tag", "-a", "v178", "-m", "release v178", tagCommit]);
+      const branchCommit = commit(fixture, "c3");
+      git(fixture.repo, ["branch", "v178", branchCommit]);
+      git(fixture.repo, ["tag", "-a", "extra", "-m", "reachable extra tag", firstCommit]);
+      git(fixture.repo, ["config", "remote.github.push", "+refs/tags/v178:refs/heads/wrong"]);
+      git(fixture.repo, ["config", "push.followTags", "true"]);
+      git(fixture.repo, ["checkout", "--quiet", "--detach"]);
+      return { fixture, tagCommit, branchCommit };
+    }
+
+    // Case: TC-883
+    it("baseline: the old command fails because the short name is ambiguous (TC-883)", async () => {
+      // Given: origin is a registered local bare repository, so the remote itself resolves
+      const { fixture } = await createR3Fixture();
+      const before = captureState(fixture);
+      expect(before.head).toBe("HEAD");
+
+      // When: the pre-fix command line is run
+      const result = oldPushTagCommand(fixture, "v178");
+
+      // Then: Git refuses the name that matches both the branch and the tag
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("src refspec v178 matches more than one");
+      expect(captureState(fixture)).toEqual(before);
+
+      // And: this configuration does redirect a push that names only the full tag ref,
+      // which is what the pinned destination and --no-follow-tags prevent
+      const proposed = git(fixture.repo, [
+        "push",
+        "--dry-run",
+        "--porcelain",
+        "github",
+        "refs/tags/v178"
+      ]);
+      expect(proposed).toContain("refs/heads/wrong");
+      expect(proposed).toContain("refs/tags/extra");
+      expect(captureState(fixture)).toEqual(before);
+    });
+
+    // Case: TC-883
+    it("adds only the tag ref at the tag object with one pinned push (TC-883)", async () => {
+      // Given: the same configuration in an independent fixture, HEAD detached
+      const { fixture, tagCommit, branchCommit } = await createR3Fixture();
+      const tagObject = git(fixture.repo, ["rev-parse", "refs/tags/v178"]);
+      expect(tagCommit).not.toBe(branchCommit);
+      expect(git(fixture.repo, ["rev-parse", "refs/heads/v178"])).toBe(branchCommit);
+      const before = captureState(fixture);
+      expect(before.head).toBe("HEAD");
+      expect(before.config).toContain("remote.github.push=+refs/tags/v178:refs/heads/wrong");
+      expect(before.config).toContain("push.followtags=true");
+      expect(before.local).toHaveProperty("refs/tags/extra");
+      spawnMock.mockClear();
+
+      // When: the tag is resolved and pushed to github
+      const { oid, status } = await pushResolvedTag(fixture, "v178", "github");
+
+      // Then: github gains exactly refs/tags/v178 at the tag object
+      expect(oid).toBe(tagObject);
+      expect(status).toBeNull();
+      const after = captureState(fixture);
+      expect(after).toEqual(withBareRef(before, "github", "refs/tags/v178", tagObject));
+      expect(after.bares.github).not.toHaveProperty("refs/heads/wrong");
+      expect(after.bares.github).not.toHaveProperty("refs/heads/v178");
+      expect(after.bares.github).not.toHaveProperty("refs/tags/extra");
+
+      // And: Git ran once for the push, in the repository, with the pinned refspec
+      const pushes = pushInvocations();
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0][1]).toEqual([
+        "push",
+        "--no-follow-tags",
+        "--",
+        "github",
+        `${tagObject}:refs/tags/v178`
+      ]);
+      expect((pushes[0][2] as cp.SpawnOptions).cwd).toBe(fixture.repo);
+    });
+  });
+
+  // Case: TC-884
+  it.each([{ headState: "attached" }, { headState: "detached" }])(
+    "keeps Add Tag local until an explicit push to origin with HEAD $headState (TC-884)",
+    async ({ headState }) => {
+      // Given: only origin is registered and main tracks origin/main
+      const fixture = await createTagPushFixture(["origin"]);
+      trackMain(fixture, "origin");
+      if (headState === "detached") {
+        git(fixture.repo, ["checkout", "--quiet", "--detach"]);
+      }
+      const before = captureState(fixture);
+      expect(before.head).toBe(headState === "detached" ? "HEAD" : `refs/heads/${MAIN_BRANCH}`);
+      spawnMock.mockClear();
+
+      // When: an annotated and a lightweight tag are created with Add Tag
+      const annotatedStatus = await ds.addTag(
+        fixture.repo,
+        "p1-annotated",
+        before.headCommit,
+        false,
+        "annotated message"
+      );
+      const lightweightStatus = await ds.addTag(
+        fixture.repo,
+        "p1-lightweight",
+        before.headCommit,
+        true,
+        ""
+      );
+
+      // Then: both tags exist locally only and nothing was pushed
+      expect(annotatedStatus).toBeNull();
+      expect(lightweightStatus).toBeNull();
+      expect(pushInvocations()).toHaveLength(0);
+      const annotatedObject = git(fixture.repo, ["rev-parse", "refs/tags/p1-annotated"]);
+      expect(git(fixture.repo, ["cat-file", "-t", annotatedObject])).toBe("tag");
+      const afterAddTag = captureState(fixture);
+      expect(afterAddTag).toEqual({
+        ...before,
+        local: {
+          ...before.local,
+          "refs/tags/p1-annotated": annotatedObject,
+          "refs/tags/p1-lightweight": before.headCommit
+        }
+      });
+
+      // When: each tag is resolved and pushed to origin explicitly
+      const annotatedPush = await pushResolvedTag(fixture, "p1-annotated", "origin");
+      const lightweightPush = await pushResolvedTag(fixture, "p1-lightweight", "origin");
+
+      // Then: origin gains exactly the two tag refs; branches, HEAD and tracking are unchanged
+      expect(annotatedPush).toEqual({ oid: annotatedObject, status: null });
+      expect(lightweightPush).toEqual({ oid: before.headCommit, status: null });
+      expect(captureState(fixture)).toEqual(
+        withBareRef(
+          withBareRef(afterAddTag, "origin", "refs/tags/p1-annotated", annotatedObject),
+          "origin",
+          "refs/tags/p1-lightweight",
+          before.headCommit
+        )
+      );
+    }
+  );
+
+  // Case: TC-885
+  it("pushes to origin when it is chosen against the upstream and the default (TC-885)", async () => {
+    // Given: upstream and remote.pushDefault point to github
+    const fixture = await createTagPushFixture(["github", "origin"]);
+    trackMain(fixture, "github");
+    git(fixture.repo, ["config", "remote.pushDefault", "github"]);
+    git(fixture.repo, ["tag", "-a", "v1.0.0", "-m", "release v1.0.0"]);
+    const tagObject = git(fixture.repo, ["rev-parse", "refs/tags/v1.0.0"]);
+    const before = captureState(fixture);
+    expect(before.config).toContain(`branch.${MAIN_BRANCH}.remote=github`);
+    expect(before.config).toContain("remote.pushdefault=github");
+
+    // When: the tag is resolved and pushed to origin
+    const { oid, status } = await pushResolvedTag(fixture, "v1.0.0", "origin");
+
+    // Then: only origin gains the tag; github is untouched
+    expect(oid).toBe(tagObject);
+    expect(status).toBeNull();
+    expect(captureState(fixture)).toEqual(
+      withBareRef(before, "origin", "refs/tags/v1.0.0", tagObject)
+    );
+  });
+
+  // Case: TC-886
+  it("pushes to zeta when no remote is named origin (TC-886)", async () => {
+    // Given: zeta and alpha are registered in that order
+    const fixture = await createTagPushFixture(["zeta", "alpha"]);
+    git(fixture.repo, ["tag", "v1.0.0"]);
+    const before = captureState(fixture);
+
+    // When: the list is read, then the tag is resolved and pushed to zeta
+    const remotes = await ds.getTagPushRemotes(fixture.repo);
+    const { oid, status } = await pushResolvedTag(fixture, "v1.0.0", "zeta");
+
+    // Then: the list is sorted and only zeta gains the tag
+    expect(remotes).toEqual(["alpha", "zeta"]);
+    expect(oid).toBe(before.headCommit);
+    expect(status).toBeNull();
+    expect(captureState(fixture)).toEqual(
+      withBareRef(before, "zeta", "refs/tags/v1.0.0", before.headCommit)
+    );
+  });
+
+  // Case: TC-887
+  it("does not resolve a branch that shadows a missing tag (TC-887)", async () => {
+    // Given: no tag gone exists, but the branch refs/heads/refs/tags/gone does
+    const fixture = await createTagPushFixture(["github"]);
+    trackMain(fixture, "github");
+    git(fixture.repo, ["branch", "refs/tags/gone"]);
+    const before = captureState(fixture);
+    expect(before.local).toHaveProperty("refs/heads/refs/tags/gone", before.headCommit);
+    expect(before.local).not.toHaveProperty("refs/tags/gone");
+    // A revision lookup by that name does find the branch, which is why the exact read matters.
+    expect(git(fixture.repo, ["rev-parse", "--verify", "--quiet", "refs/tags/gone"])).toBe(
+      before.headCommit
+    );
+    spawnMock.mockClear();
+
+    // When: the tag object is read, and its result is handed to the dispatch as it is
+    const oid = await ds.getTagPushObjectId(fixture.repo, "gone");
+    const status = await ds.pushTag(fixture.repo, "gone", "github", oid as unknown as string);
+
+    // Then: there is no ID, nothing is pushed and no repository changes
+    expect(oid).toBeNull();
+    expect(status).toBe("Invalid commit hash.");
+    expect(pushInvocations()).toHaveLength(0);
+    expect(captureState(fixture)).toEqual(before);
+  });
+
+  // Case: TC-888
+  it("pushes the object read after one move even though the tag moves again (TC-888)", async () => {
+    // Given: annotated v/a is created, then recreated at another commit
+    const fixture = await createTagPushFixture(["github"]);
+    trackMain(fixture, "github");
+    const firstCommit = git(fixture.repo, ["rev-parse", "HEAD"]);
+    git(fixture.repo, ["tag", "-a", "v/a", "-m", "first", firstCommit]);
+    const firstObject = git(fixture.repo, ["rev-parse", "refs/tags/v/a"]);
+    const secondCommit = commit(fixture, "c2");
+    git(fixture.repo, ["tag", "-f", "-a", "v/a", "-m", "second", secondCommit]);
+    const secondObject = git(fixture.repo, ["rev-parse", "refs/tags/v/a"]);
+
+    // When: the tag is read, recreated once more, and the ID that was read is pushed
+    const oid = await ds.getTagPushObjectId(fixture.repo, "v/a");
+    const thirdCommit = commit(fixture, "c3");
+    git(fixture.repo, ["tag", "-f", "-a", "v/a", "-m", "third", thirdCommit]);
+    const thirdObject = git(fixture.repo, ["rev-parse", "refs/tags/v/a"]);
+    const before = captureState(fixture);
+    const status = await ds.pushTag(fixture.repo, "v/a", "github", oid as string);
+
+    // Then: the read returned the second tag object, and that object is what github holds
+    expect(new Set([firstObject, secondObject, thirdObject, secondCommit]).size).toBe(4);
+    expect(git(fixture.repo, ["cat-file", "-t", secondObject])).toBe("tag");
+    expect(oid).toBe(secondObject);
+    expect(status).toBeNull();
+    expect(before.local["refs/tags/v/a"]).toBe(thirdObject);
+    expect(captureState(fixture)).toEqual(
+      withBareRef(before, "github", "refs/tags/v/a", secondObject)
+    );
+  });
+
+  // Case: TC-889
+  it("reports a conflicting remote tag without forcing or retrying (TC-889)", async () => {
+    // Given: github holds v178 at the first commit while the local tag moved to the second
+    const fixture = await createTagPushFixture(["github"]);
+    trackMain(fixture, "github");
+    const firstCommit = git(fixture.repo, ["rev-parse", "HEAD"]);
+    git(fixture.repo, ["tag", "v178", firstCommit]);
+    git(fixture.repo, ["push", "--quiet", "github", "refs/tags/v178:refs/tags/v178"]);
+    const secondCommit = commit(fixture, "c2");
+    git(fixture.repo, ["tag", "-f", "v178", secondCommit]);
+    const before = captureState(fixture);
+    expect(before.bares.github["refs/tags/v178"]).toBe(firstCommit);
+    spawnMock.mockClear();
+
+    // When: the local tag is resolved and pushed to github
+    const { oid, status } = await pushResolvedTag(fixture, "v178", "github");
+
+    // Then: Git's rejection is returned and every ref keeps its previous object
+    expect(oid).toBe(secondCommit);
+    expect(status).toEqual(expect.stringContaining("[rejected]"));
+    expect(captureState(fixture)).toEqual(before);
+
+    // And: Git ran once for the push, without a force flag or a forcing refspec
+    const pushes = pushInvocations();
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0][1]).toEqual([
+      "push",
+      "--no-follow-tags",
+      "--",
+      "github",
+      `${secondCommit}:refs/tags/v178`
+    ]);
+  });
+});
+
 /* ------------------------------------------------------------------ */
 /* S48: getBranchCleanup() Git orchestration・失敗分離・3 並列          */
 /* ------------------------------------------------------------------ */

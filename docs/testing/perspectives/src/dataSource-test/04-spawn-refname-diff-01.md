@@ -240,7 +240,7 @@ Use the real-repository fixture in `tests/src/dataSource.git.test.ts`. Configure
 > Supersedes: -
 
 **Signature**: `getTagPushRemotes(repo: string): Promise<string[] | null>` / `getTagPushObjectId(repo: string, tagName: string): Promise<string | null>` / `pushTag(repo: string, tagName: string, selectedRemote: string, oid: string): Promise<GitCommandStatus>`
-**Target Path**: `src/dataSource.ts` (`getTagPushRemotes`, `getTagPushObjectId`, `pushTag`; to be updated to line ranges after implementation)
+**Target Path**: `src/dataSource.ts:1071-1101` (`pushTag`), `src/dataSource.ts:1109-1129` (`getTagPushRemotes`), `src/dataSource.ts:1135-1144` (`getTagPushObjectId`)
 **Test File**: [`tests/src/dataSource.test.ts`](../../../../../tests/src/dataSource.test.ts)
 
 Pushing a tag no longer assumes a remote named `origin` (Issue #177). The tag flow reads the registered remote names with its own strict parse, reads the exact tag object once, and dispatches one push whose source is that object ID and whose destination is the full tag ref. A list that cannot be trusted in full is rejected in full (`null`), which stays distinct from a successful empty list (`[]`). The cases feed process bytes, exit codes and spawn errors through the `node:child_process` mock and assert the exact argument arrays. Branch push selection (`getRemotes()`, `queryRemoteNames()`, `preparePush()`) is unchanged and outside this section; real refs and tracking outcomes belong to `02-branch-worktree-03.md` S66.

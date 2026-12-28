@@ -1393,3 +1393,154 @@ describe("keyboard accessibility a11y keys (Feature 061-05)", () => {
     expect(placeholderSet(japanese[COMMITS_LOADED_KEY])).toEqual(["{0}"]);
   });
 });
+
+// @see docs/testing/perspectives/l10n/web/web.l10n.en.json-test.md (S13)
+// @see docs/testing/perspectives/l10n/web/web.l10n.ja.json-test.md (S14)
+// @see docs/testing/perspectives/web/i18n-test.md (S4)
+describe("Push Tag remote selection strings (Feature 065-01)", () => {
+  const PUSH_TAG_KEYS = [
+    "pushTag.confirm",
+    "pushTag.choose",
+    "pushTag.placeholder",
+    "pushTag.lookupFailed",
+    "pushTag.invalidTarget",
+    "pushTag.result"
+  ] as const;
+  const REUSED_KEYS = ["error.pushTag", "error.pushNoRemotes", "push.selectRemoteAction"] as const;
+  const ALL_KEYS = [...PUSH_TAG_KEYS, ...REUSED_KEYS];
+  type StringKey = (typeof ALL_KEYS)[number];
+  const LEGACY_PROMPT_KEY = "Are you sure you want to push the tag {0}?";
+  const ENGLISH_VALUES: Record<StringKey, string> = {
+    "pushTag.confirm": "Push tag {0} to {1}?",
+    "pushTag.choose": "Select a remote for tag {0}:",
+    "pushTag.placeholder": "Select a remote",
+    "pushTag.lookupFailed": "Unable to verify the list of remotes.",
+    "pushTag.invalidTarget": "The tag or selected remote is invalid or no longer available.",
+    "pushTag.result": "{0}: tag {1} — {2}",
+    "error.pushTag": "Unable to Push Tag",
+    "error.pushNoRemotes": "This repository has no remotes configured.",
+    "push.selectRemoteAction": "Push"
+  };
+  const JAPANESE_VALUES: Record<StringKey, string> = {
+    "pushTag.confirm": "タグ{0}を{1}にプッシュしますか？",
+    "pushTag.choose": "タグ{0}のプッシュ先を選択してください。",
+    "pushTag.placeholder": "リモートを選択",
+    "pushTag.lookupFailed": "リモートの一覧を確認できません。",
+    "pushTag.invalidTarget": "タグまたは選択したリモートが無効か、存在しません。",
+    "pushTag.result": "{0}のタグ{1}：{2}",
+    "error.pushTag": "タグをプッシュできません",
+    "error.pushNoRemotes": "このリポジトリにはリモートが登録されていません。",
+    "push.selectRemoteAction": "プッシュ"
+  };
+  const PLACEHOLDERS: Record<StringKey, string[]> = {
+    "pushTag.confirm": ["{0}", "{1}"],
+    "pushTag.choose": ["{0}"],
+    "pushTag.placeholder": [],
+    "pushTag.lookupFailed": [],
+    "pushTag.invalidTarget": [],
+    "pushTag.result": ["{0}", "{1}", "{2}"],
+    "error.pushTag": [],
+    "error.pushNoRemotes": [],
+    "push.selectRemoteAction": []
+  };
+
+  function loadBundle(fileName: string): Record<string, string> {
+    const jsonPath = resolve(process.cwd(), "l10n/web", fileName);
+    return JSON.parse(readFileSync(jsonPath, "utf-8")) as Record<string, string>;
+  }
+
+  function placeholderSet(value: string): string[] {
+    return [...value.matchAll(/\{\d+\}/g)].map((match) => match[0]).sort();
+  }
+
+  function pick(bundle: Record<string, string>): Record<string, string | undefined> {
+    return Object.fromEntries(ALL_KEYS.map((key) => [key, bundle[key]]));
+  }
+
+  it("English bundle holds the exact new and reused values and their slots (en l10n TC-109)", () => {
+    // Case: TC-109 (l10n/web/web.l10n.en.json-test.md S13)
+    // Given: the English bundle on disk
+    const bundle = loadBundle("web.l10n.en.json");
+
+    // When: the six new and three reused keys are read
+    // Then: the whole values match, so a missing key cannot pass as its own name
+    expect(pick(bundle)).toEqual(ENGLISH_VALUES);
+    for (const key of ALL_KEYS) {
+      expect(placeholderSet(bundle[key]), key).toEqual(PLACEHOLDERS[key]);
+    }
+  });
+
+  it("English bundle no longer holds the tag-only prompt (en l10n TC-110)", () => {
+    // Case: TC-110 (l10n/web/web.l10n.en.json-test.md S13)
+    // Given: the English bundle on disk
+    const bundle = loadBundle("web.l10n.en.json");
+
+    // Then: the legacy key is not an own key of the bundle
+    expect(Object.prototype.hasOwnProperty.call(bundle, LEGACY_PROMPT_KEY)).toBe(false);
+  });
+
+  it("Japanese bundle holds the exact new and reused values with the English slots (ja l10n TC-109)", () => {
+    // Case: TC-109 (l10n/web/web.l10n.ja.json-test.md S14)
+    // Given: both bundles on disk
+    const bundle = loadBundle("web.l10n.ja.json");
+    const englishBundle = loadBundle("web.l10n.en.json");
+
+    // When: the six new and three reused keys are read
+    // Then: the whole values match, so neither the English text nor the key passes as Japanese
+    expect(pick(bundle)).toEqual(JAPANESE_VALUES);
+    for (const key of ALL_KEYS) {
+      expect(placeholderSet(bundle[key]), key).toEqual(placeholderSet(englishBundle[key]));
+    }
+  });
+
+  it("Japanese bundle no longer holds the tag-only prompt (ja l10n TC-110)", () => {
+    // Case: TC-110 (l10n/web/web.l10n.ja.json-test.md S14)
+    // Given: the Japanese bundle on disk
+    const bundle = loadBundle("web.l10n.ja.json");
+
+    // Then: the legacy key is not an own key of the bundle
+    expect(Object.prototype.hasOwnProperty.call(bundle, LEGACY_PROMPT_KEY)).toBe(false);
+  });
+
+  it.each([
+    { locale: "en", fileName: "web.l10n.en.json", expected: "Push tag v177 to github?" },
+    { locale: "ja", fileName: "web.l10n.ja.json", expected: "タグv177をgithubにプッシュしますか？" }
+  ])("renders the confirmation prompt with tag then remote in $locale (TC-012)", (variant) => {
+    // Case: TC-012 (web/i18n-test.md S4)
+    // Given: the real bundle is the active dictionary
+    globalThis.webviewMessages = loadBundle(variant.fileName);
+
+    // When: the prompt is rendered with the tag and the remote
+    const result = t("pushTag.confirm", "v177", "github");
+
+    // Then: both arguments are substituted in that order and no placeholder remains
+    expect(result).toBe(variant.expected);
+    expect(result).not.toMatch(/\{\d+\}/);
+  });
+
+  it.each([
+    { locale: "en", fileName: "web.l10n.en.json", expected: '/repo: tag v<foo>&" — a&b' },
+    { locale: "ja", fileName: "web.l10n.ja.json", expected: '/repoのタグv<foo>&"：a&b' }
+  ])("renders the displaced result notice without escaping in $locale (TC-013)", (variant) => {
+    // Case: TC-013 (web/i18n-test.md S4)
+    // Given: the real bundle is the active dictionary
+    globalThis.webviewMessages = loadBundle(variant.fileName);
+
+    // When: the notice is rendered with names that hold HTML metacharacters
+    const result = t("pushTag.result", "/repo", 'v<foo>&"', "a&b");
+
+    // Then: the arguments appear as given and no placeholder remains
+    expect(result).toBe(variant.expected);
+    expect(result).not.toMatch(/\{\d+\}/);
+  });
+
+  it("keeps the shared test dictionary aligned with the English bundle (TC-012, TC-013)", () => {
+    // Case: TC-012, TC-013 (web/i18n-test.md S4: tests/web/setup.ts carries the same entries)
+    // Given: the dictionary tests/web/setup.ts installed before this file changed it
+    const sharedDictionary = originalMessages as Record<string, string>;
+
+    // Then: its Push Tag entries equal the real English values
+    expect(pick(sharedDictionary)).toEqual(ENGLISH_VALUES);
+    expect(Object.prototype.hasOwnProperty.call(sharedDictionary, LEGACY_PROMPT_KEY)).toBe(false);
+  });
+});

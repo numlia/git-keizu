@@ -1521,26 +1521,77 @@ describe("file history message and entry contract (S9)", () => {
   });
 });
 
+interface ContractDiagnostic {
+  code: number;
+  fileName: string | undefined;
+}
+
+const TYPES_PATH = resolve(process.cwd(), "src/types.ts");
+const TYPES_MODULE_SPECIFIER = JSON.stringify(TYPES_PATH.replace(/\.ts$/, ""));
+const TYPESCRIPT_ROOT = resolve(process.cwd(), "node_modules/typescript");
+const CONTRACT_COMPILER_OPTIONS = {
+  strict: true,
+  noEmit: true,
+  target: "es2020",
+  module: "commonjs",
+  types: []
+};
+const NOT_ASSIGNABLE_ERROR_CODE = 2322;
+const DIAGNOSTIC_PATTERN = /^(?:(.+)\(\d+,\d+\): )?error TS(\d+): /;
+
+// The typescript package stopped exposing the Compiler API in 7.0, so the
+// contract is checked with the tsc executable that the package ships.
+function resolveTscPath(): string {
+  const manifest = JSON.parse(readFileSync(join(TYPESCRIPT_ROOT, "package.json"), "utf8"));
+  return resolve(TYPESCRIPT_ROOT, manifest.bin.tsc);
+}
+
+/**
+ * Compile the given contract files as one program against the real `src/types.ts`
+ * and return every error diagnostic with the file it was reported in.
+ */
+function diagnoseContractFiles(
+  contractDir: string,
+  sources: Record<string, string>
+): ContractDiagnostic[] {
+  for (const [fileName, source] of Object.entries(sources)) {
+    writeFileSync(join(contractDir, fileName), source);
+  }
+  writeFileSync(
+    join(contractDir, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: CONTRACT_COMPILER_OPTIONS, files: Object.keys(sources) })
+  );
+  const result = spawnSync(
+    process.execPath,
+    [resolveTscPath(), "-p", contractDir, "--pretty", "false", "--listFiles"],
+    { cwd: contractDir, encoding: "utf8" }
+  );
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  const lines = result.stdout.split(/\r?\n/);
+  const diagnostics = lines.flatMap((line) => {
+    const match = DIAGNOSTIC_PATTERN.exec(line);
+    return match === null
+      ? []
+      : [
+          {
+            code: Number(match[2]),
+            fileName: match[1] === undefined ? undefined : resolve(contractDir, match[1])
+          }
+        ];
+  });
+  if (result.status !== 0 && diagnostics.length === 0) {
+    throw new Error(`tsc exited with ${result.status}: ${result.stdout}${result.stderr}`);
+  }
+  expect(lines.map((line) => resolve(line))).toContain(TYPES_PATH);
+  return diagnostics;
+}
+
 // S10: RequestRemoveWorktree のブランチ削除要求 union（tsc の意味診断）
 // @see docs/testing/perspectives/src/types-test.md
 describe("RequestRemoveWorktree branch-deletion union (S10)", () => {
-  interface ContractDiagnostic {
-    code: number;
-    fileName: string | undefined;
-  }
-
-  const TYPES_PATH = resolve(process.cwd(), "src/types.ts");
-  const TYPESCRIPT_ROOT = resolve(process.cwd(), "node_modules/typescript");
   const CONTRACT_FILE_NAME = "removeWorktreeContract.ts";
-  const COMPILER_OPTIONS = {
-    strict: true,
-    noEmit: true,
-    target: "es2020",
-    module: "commonjs",
-    types: []
-  };
-  const NOT_ASSIGNABLE_ERROR_CODE = 2322;
-  const DIAGNOSTIC_PATTERN = /^(?:(.+)\(\d+,\d+\): )?error TS(\d+): /;
   let contractDir: string;
   let contractPath: string;
 
@@ -1553,52 +1604,15 @@ describe("RequestRemoveWorktree branch-deletion union (S10)", () => {
     rmSync(contractDir, { recursive: true, force: true });
   });
 
-  // The typescript package stopped exposing the Compiler API in 7.0, so the
-  // contract is checked with the tsc executable that the package ships.
-  function resolveTscPath(): string {
-    const manifest = JSON.parse(readFileSync(join(TYPESCRIPT_ROOT, "package.json"), "utf8"));
-    return resolve(TYPESCRIPT_ROOT, manifest.bin.tsc);
-  }
-
   function diagnoseRemoveWorktreeRequest(preamble: string, literal: string): ContractDiagnostic[] {
-    const typesModule = JSON.stringify(TYPES_PATH.replace(/\.ts$/, ""));
     const source = [
-      `import type { RequestMessage, RequestRemoveWorktree } from ${typesModule};`,
+      `import type { RequestMessage, RequestRemoveWorktree } from ${TYPES_MODULE_SPECIFIER};`,
       preamble,
       `export const request: RequestRemoveWorktree = ${literal};`,
       "export const message: RequestMessage = request;",
       ""
     ].join("\n");
-    writeFileSync(contractPath, source);
-    writeFileSync(
-      join(contractDir, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: COMPILER_OPTIONS, files: [CONTRACT_FILE_NAME] })
-    );
-    const result = spawnSync(
-      process.execPath,
-      [resolveTscPath(), "-p", contractDir, "--pretty", "false", "--listFiles"],
-      { cwd: contractDir, encoding: "utf8" }
-    );
-    if (result.error !== undefined) {
-      throw result.error;
-    }
-    const lines = result.stdout.split(/\r?\n/);
-    const diagnostics = lines.flatMap((line) => {
-      const match = DIAGNOSTIC_PATTERN.exec(line);
-      return match === null
-        ? []
-        : [
-            {
-              code: Number(match[2]),
-              fileName: match[1] === undefined ? undefined : resolve(contractDir, match[1])
-            }
-          ];
-    });
-    if (result.status !== 0 && diagnostics.length === 0) {
-      throw new Error(`tsc exited with ${result.status}: ${result.stdout}${result.stderr}`);
-    }
-    expect(lines.map((line) => resolve(line))).toContain(TYPES_PATH);
-    return diagnostics;
+    return diagnoseContractFiles(contractDir, { [CONTRACT_FILE_NAME]: source });
   }
 
   it("accepts the detached payload without a branch name (TC-122)", () => {
@@ -1652,6 +1666,153 @@ describe("RequestRemoveWorktree branch-deletion union (S10)", () => {
 
     expect(diagnostics).toHaveLength(0);
   });
+});
+
+// S13: Type contracts for the Push Tag remote lookup and the confirmed push (tsc semantic diagnostics)
+// @see docs/testing/perspectives/src/types-test.md
+describe("Push Tag lookup and push message contracts (S13)", () => {
+  // One tsc process per case; it has exceeded the default timeout on a loaded machine.
+  const TSC_CASE_TIMEOUT_MS = 30_000;
+  // TS2322 (not assignable) and TS2741 (required property missing) are the two ways
+  // tsc reports a literal that does not satisfy the annotated contract type.
+  const CONTRACT_VIOLATION_CODES = [NOT_ASSIGNABLE_ERROR_CODE, 2741];
+  const PUSH_TAG_CONTROL_FILE_NAME = "pushTagControl.ts";
+  const PUSH_TAG_CONTROL_SOURCE = [
+    `import type { RequestMessage, RequestPushTag, ResponseMessage, ResponsePushTag } from ${TYPES_MODULE_SPECIFIER};`,
+    'export const request: RequestPushTag = { command: "pushTag", repo: "/r", tagName: "v177", selectedRemote: "github" };',
+    'export const requestMessage: RequestMessage = { command: "pushTag", repo: "/r", tagName: "v177", selectedRemote: "github" };',
+    'export const invalidTarget: ResponsePushTag = { command: "pushTag", repo: "/r", tagName: "v177", reason: "invalidTarget" };',
+    'export const lookupFailed: ResponsePushTag = { command: "pushTag", repo: "/r", tagName: "v177", reason: "lookupFailed" };',
+    'export const succeeded: ResponsePushTag = { command: "pushTag", repo: "/r", tagName: "v177", status: null };',
+    'export const rejected: ResponsePushTag = { command: "pushTag", repo: "/r", tagName: "v177", status: "rejected" };',
+    "export const responseMessages: ResponseMessage[] = [",
+    '  { command: "pushTag", repo: "/r", tagName: "v177", reason: "invalidTarget" },',
+    '  { command: "pushTag", repo: "/r", tagName: "v177", reason: "lookupFailed" },',
+    '  { command: "pushTag", repo: "/r", tagName: "v177", status: null },',
+    '  { command: "pushTag", repo: "/r", tagName: "v177", status: "rejected" }',
+    "];",
+    ""
+  ].join("\n");
+  let contractDir: string;
+
+  beforeEach(() => {
+    contractDir = mkdtempSync(join(tmpdir(), "git-keizu-s13-"));
+  });
+
+  afterEach(() => {
+    rmSync(contractDir, { recursive: true, force: true });
+  });
+
+  function contractSource(typeName: string, literal: string): string {
+    return [
+      `import type { ${typeName} } from ${TYPES_MODULE_SPECIFIER};`,
+      `export const value: ${typeName} = ${literal};`,
+      ""
+    ].join("\n");
+  }
+
+  /**
+   * Compile the positive control and one contract file per rejected literal in a single
+   * program, then require that every diagnostic is a contract violation inside one of the
+   * rejected files, with at least one in each: the control itself reports nothing.
+   */
+  function expectOnlyRejectedLiterals(typeName: string, literals: Record<string, string>): void {
+    const rejectedSources = Object.fromEntries(
+      Object.entries(literals).map(([fileName, literal]) => [
+        fileName,
+        contractSource(typeName, literal)
+      ])
+    );
+
+    const diagnostics = diagnoseContractFiles(contractDir, {
+      [PUSH_TAG_CONTROL_FILE_NAME]: PUSH_TAG_CONTROL_SOURCE,
+      ...rejectedSources
+    });
+
+    const rejectedPaths = Object.keys(literals).map((fileName) => join(contractDir, fileName));
+    for (const rejectedPath of rejectedPaths) {
+      expect(diagnostics.filter((d) => d.fileName === rejectedPath).length).toBeGreaterThanOrEqual(
+        1
+      );
+    }
+    for (const diagnostic of diagnostics) {
+      expect(rejectedPaths).toContain(diagnostic.fileName);
+      expect(CONTRACT_VIOLATION_CODES).toContain(diagnostic.code);
+    }
+  }
+
+  it(
+    "accepts the remote lookup request and its list and failure replies (TC-133)",
+    () => {
+      // Case: TC-133
+      // Given: the lookup request and both reply variants, each also as a union member
+      const request =
+        '{ command: "getPushTagRemotes", repo: "/r", tagName: "v177", requestId: "id" }';
+      const listed =
+        '{ command: "getPushTagRemotes", repo: "/r", tagName: "v177", requestId: "id", remotes: ["github", "origin"] }';
+      const failed =
+        '{ command: "getPushTagRemotes", repo: "/r", tagName: "v177", requestId: "id", remotes: null }';
+      const source = [
+        `import type { RequestGetPushTagRemotes, RequestMessage, ResponseGetPushTagRemotes, ResponseMessage } from ${TYPES_MODULE_SPECIFIER};`,
+        `export const request: RequestGetPushTagRemotes = ${request};`,
+        `export const requestMessage: RequestMessage = ${request};`,
+        `export const listed: ResponseGetPushTagRemotes = ${listed};`,
+        `export const failed: ResponseGetPushTagRemotes = ${failed};`,
+        `export const responseMessages: ResponseMessage[] = [${listed}, ${failed}];`,
+        ""
+      ].join("\n");
+
+      // When: the file is compiled against the real src/types.ts
+      const diagnostics = diagnoseContractFiles(contractDir, { "lookupContract.ts": source });
+
+      // Then: no error is reported
+      expect(diagnostics).toHaveLength(0);
+    },
+    TSC_CASE_TIMEOUT_MS
+  );
+
+  it(
+    "accepts the confirmed push request and its four reply variants (TC-134)",
+    () => {
+      // Case: TC-134
+      // When: the positive control is compiled on its own
+      const diagnostics = diagnoseContractFiles(contractDir, {
+        [PUSH_TAG_CONTROL_FILE_NAME]: PUSH_TAG_CONTROL_SOURCE
+      });
+
+      // Then: no error is reported
+      expect(diagnostics).toHaveLength(0);
+    },
+    TSC_CASE_TIMEOUT_MS
+  );
+
+  it(
+    "rejects a push request whose selectedRemote is missing or not a string (TC-135)",
+    () => {
+      // Case: TC-135
+      expectOnlyRejectedLiterals("RequestPushTag", {
+        "missingRemote.ts": '{ command: "pushTag", repo: "/r", tagName: "v177" }',
+        "nullRemote.ts":
+          '{ command: "pushTag", repo: "/r", tagName: "v177", selectedRemote: null }',
+        "numericRemote.ts": '{ command: "pushTag", repo: "/r", tagName: "v177", selectedRemote: 1 }'
+      });
+    },
+    TSC_CASE_TIMEOUT_MS
+  );
+
+  it(
+    "rejects a push reply that carries both, neither or an unknown reason (TC-136)",
+    () => {
+      // Case: TC-136
+      expectOnlyRejectedLiterals("ResponsePushTag", {
+        "reasonAndStatus.ts":
+          '{ command: "pushTag", repo: "/r", tagName: "v177", reason: "invalidTarget", status: null }',
+        "neitherField.ts": '{ command: "pushTag", repo: "/r", tagName: "v177" }',
+        "unknownReason.ts": '{ command: "pushTag", repo: "/r", tagName: "v177", reason: "other" }'
+      });
+    },
+    TSC_CASE_TIMEOUT_MS
+  );
 });
 
 // @see docs/testing/perspectives/src/types-test.md

@@ -215,7 +215,7 @@ Test file: `tests/web/main.refOverflow.test.ts`, describe `pull error after chec
 > Status: active
 > Supersedes: -
 > Signature: `handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): void` (`case "getPushTagRemotes"` / `case "pushTag"`) / `GitKeizuViewAPI.receivePushTagResult(msg: ResponsePushTag): void`
-> Target Path: `web/messageHandler.ts` (the two cases in the `handleMessage` switch and the `GitKeizuViewAPI` surface; to be updated to line ranges after implementation)
+> Target Path: `web/messageHandler.ts:234-239` (the two cases in the `handleMessage` switch), `web/messageHandler.ts:43` (`receivePushTagResult` on the `GitKeizuViewAPI` surface)
 > Test File: `tests/web/messageHandler.test.ts`
 
 The handler only routes the two Push Tag replies. A lookup reply goes straight to the menu module, which owns the pending key. A result reply goes to the view, which knows the displayed repository and the dialog state. The former unconditional `hideDialog()` for the tag completion is removed, because the dialog open at that moment may belong to an unrelated action. Whether to refresh, show an error dialog or use the status notice is decided by the view and belongs to `web/main-test/08-request-queue-01.md` S101. The branch `push` completion in S13 and S15 stays active and unchanged.

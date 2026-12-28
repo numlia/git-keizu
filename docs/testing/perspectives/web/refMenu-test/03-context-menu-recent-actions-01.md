@@ -163,7 +163,7 @@ Perspectives for the branch submenu in implementation plan §3.6. The `Highlight
 > Status: active
 > Supersedes: -
 > Signature: `buildRefContextMenuItems(...)` (the `Push Tag...` item of the tag branch) / `clearPendingPushTagLookup(): void` / `receivePushTagRemotes(msg: ResponseGetPushTagRemotes): void`
-> Target Path: `web/refMenu.ts` (the `Push Tag...` item, the module-local pending lookup, `clearPendingPushTagLookup`, `receivePushTagRemotes`; to be updated to line ranges after implementation)
+> Target Path: `web/refMenu.ts:62-73` (the module-local pending lookup and its request), `web/refMenu.ts:75-77` (`clearPendingPushTagLookup`), `web/refMenu.ts:79-102` (`receivePushTagRemotes`), `web/refMenu.ts:104-159` (the confirmation and the remote form), `web/refMenu.ts:324-327` (the `Push Tag...` item)
 > Test File: `tests/web/refMenu.test.ts`
 
 `Push Tag...` no longer asks about the tag alone and then pushes to `origin`. Invoking it sends a remote lookup and remembers only the latest pending key (`requestId`, `repo`, `tagName`). The matching reply is consumed once and decides what the user sees: an error for a failed lookup, a different error for an empty list, a confirmation naming the tag and the sole remote, or a form with an unselected remote selector. A push request is sent only from an explicit confirmation and carries the chosen name. The cases mock `web/dialogs` and `sendMessage` and run the captured callbacks; behavior of the real dialog DOM belongs to `web/dialogs-test.md` S11. The tag menu layout and recent-action exclusion in S13 TC-058, S14 TC-066 and S15 TC-077 stay active and unchanged. Fixture: `REPO = "/test/repo"`, a `tag` `sourceElem` and a stubbed `crypto.randomUUID()`.

@@ -4169,3 +4169,438 @@ describe("ref double-click checkout parity (S85)", () => {
     expect(dialogs.isDialogActive()).toBe(false);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* S101: Push Tag lookup lifecycle, refresh interplay and results     */
+/* ------------------------------------------------------------------ */
+
+// @see docs/testing/perspectives/web/main-test/08-request-queue-01.md
+describe("Push Tag through the real menu, dialogs and message handler (S101)", () => {
+  const RAW_TAG = 'v<foo>&"';
+  const LISTED_TAG = "v1.0";
+  const PUSH_TAG_ERROR_TITLE = "Unable to Push Tag";
+  const INVALID_TARGET = "The tag or selected remote is invalid or no longer available.";
+  const LOOKUP_FAILED = "Unable to verify the list of remotes.";
+  const STATUS_NOTICE_BEFORE = "notice shown before the push result";
+  let actualRefMenu: RefMenuModule;
+  let statusNotice: HTMLElement;
+
+  beforeEach(async () => {
+    await resetView(null);
+    settleLoads();
+    // The file-wide refMenu mock would hide the pending lookup: the three exports the tag flow
+    // crosses are pointed at one actual module instance, so they share its pending key.
+    actualRefMenu = await vi.importActual<RefMenuModule>("../../web/refMenu");
+    actualRefMenu.clearPendingPushTagLookup();
+    vi.mocked(refMenu.buildRefContextMenuItems).mockImplementation(
+      actualRefMenu.buildRefContextMenuItems
+    );
+    vi.mocked(refMenu.clearPendingPushTagLookup).mockImplementation(
+      actualRefMenu.clearPendingPushTagLookup
+    );
+    vi.mocked(refMenu.receivePushTagRemotes).mockImplementation(
+      actualRefMenu.receivePushTagRemotes
+    );
+    statusNotice = document.createElement("div");
+    statusNotice.id = "statusNotice";
+    statusNotice.className = "visuallyHidden";
+    statusNotice.textContent = STATUS_NOTICE_BEFORE;
+    document.body.appendChild(statusNotice);
+  });
+
+  afterEach(() => {
+    actualRefMenu.clearPendingPushTagLookup();
+    vi.mocked(refMenu.buildRefContextMenuItems).mockImplementation(() => MENU_ITEMS as never);
+    vi.mocked(refMenu.clearPendingPushTagLookup).mockReset();
+    vi.mocked(refMenu.receivePushTagRemotes).mockReset();
+    if (dialogs.isDialogActive()) dialogs.hideDialog();
+    statusNotice.remove();
+    settleLoads();
+  });
+
+  const NO_WORKTREES: WorktreeCollection = { branches: {}, detached: [] };
+
+  /** One commit whose only label is the tag, so its badge stays in the row. */
+  function visibleTagCommits(): GitCommitNode[] {
+    return [commitOf(1, [[RAW_TAG, "tag"]]), commitOf(2, [], { parentHashes: [] })];
+  }
+
+  function loadVisibleTag(): void {
+    loadCommits({ commits: visibleTagCommits(), worktrees: NO_WORKTREES });
+    vi.clearAllMocks();
+  }
+
+  /**
+   * Like settleLoads(), but answers with the tag commits, so the view is idle and still shows
+   * the visible tag badge.
+   */
+  function loadVisibleTagAndSettle(): void {
+    loadVisibleTag();
+    for (let round = 0; round < SETTLE_ROUNDS; round++) {
+      loadBranchesResponse(false);
+      loadCommits({ commits: visibleTagCommits(), worktrees: NO_WORKTREES, hard: false });
+    }
+    vi.clearAllMocks();
+  }
+
+  function choosePushTag(badge: Element): void {
+    fire(badge, "contextmenu");
+    const item = Array.from(
+      document.querySelectorAll<HTMLElement>("#contextMenu li.contextMenuItem")
+    ).find((entry) => entry.textContent?.startsWith("Push Tag"));
+    fire(requireElement(item ?? null, "Push Tag menu item"), "click");
+  }
+
+  function visibleTagBadge(): HTMLElement {
+    return requireElement(
+      descriptionCell(0).querySelector<HTMLElement>(":scope > .gitRef.tag"),
+      "visible tag badge"
+    );
+  }
+
+  function lookups(): Record<string, unknown>[] {
+    return postedMessages("getPushTagRemotes");
+  }
+
+  function replyTo(lookup: Record<string, unknown>, remotes: string[] | null): void {
+    dispatchMessage({
+      command: "getPushTagRemotes",
+      repo: lookup.repo,
+      tagName: lookup.tagName,
+      requestId: lookup.requestId,
+      remotes
+    });
+  }
+
+  function selectRemote(value: string): void {
+    const select = requireElement(
+      document.getElementById("dialogInput0") as HTMLSelectElement | null,
+      "remote selector"
+    );
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function actionButton(): HTMLButtonElement {
+    return requireElement(
+      document.getElementById("dialogAction") as HTMLButtonElement | null,
+      "dialog action"
+    );
+  }
+
+  function softRefreshes(): Record<string, unknown>[] {
+    return postedMessages("loadBranches");
+  }
+
+  function expectStatusNoticeUnchanged(): void {
+    expect(statusNotice.textContent).toBe(STATUS_NOTICE_BEFORE);
+    expect(statusNotice.classList.contains("visuallyHidden")).toBe(true);
+  }
+
+  // Case: TC-870
+  it("looks up, confirms and pushes from a visible tag badge with the raw name (TC-870)", () => {
+    // Given: a visible badge for a tag whose name holds HTML metacharacters
+    loadVisibleTag();
+    const badge = visibleTagBadge();
+    expect(badge.dataset.name).toBe(RAW_TAG);
+
+    // When: Push Tag is chosen from its context menu
+    choosePushTag(badge);
+
+    // Then: one lookup for the displayed repository and the raw name; nothing is pushed yet
+    expect(lookups()).toEqual([
+      {
+        command: "getPushTagRemotes",
+        repo: TEST_REPO,
+        tagName: RAW_TAG,
+        requestId: expect.any(String)
+      }
+    ]);
+    expect(postedMessages("pushTag")).toHaveLength(0);
+    expect(isDialogOpen()).toBe(false);
+
+    // When: the matching reply lists one remote and the user confirms
+    replyTo(lookups()[0], ["github"]);
+    expect(dialogElem().textContent).toContain(`Push tag ${RAW_TAG} to github?`);
+    expect(dialogElem().querySelector("foo")).toBeNull();
+    expect(postedMessages("pushTag")).toHaveLength(0);
+    fire(actionButton(), "click");
+
+    // Then: one push request with that repository, tag and remote
+    expect(postedMessages("pushTag")).toStrictEqual([
+      { command: "pushTag", repo: TEST_REPO, tagName: RAW_TAG, selectedRemote: "github" }
+    ]);
+  });
+
+  // Case: TC-871
+  it("takes the same path from a tag listed behind the overflow counter (TC-871)", () => {
+    // Given: a tag that is only reachable through the +N list
+    loadMenuCommits();
+    expect(inRow(LISTED_TAG).classList.contains("refOverflowHidden")).toBe(true);
+    const list = openList(0);
+    const clone = requireElement(
+      list.querySelector<HTMLElement>(`.gitRef.tag[data-name="${LISTED_TAG}"]`),
+      "listed tag"
+    );
+
+    // When: Push Tag is chosen from the listed clone
+    choosePushTag(clone);
+
+    // Then: the same lookup request is posted
+    expect(lookups()).toEqual([
+      {
+        command: "getPushTagRemotes",
+        repo: TEST_REPO,
+        tagName: LISTED_TAG,
+        requestId: expect.any(String)
+      }
+    ]);
+
+    // When: the reply lists several remotes
+    replyTo(lookups()[0], ["github", "origin"]);
+
+    // Then: the form opens with nothing selected and the action disabled
+    const select = document.getElementById("dialogInput0") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "",
+      "github",
+      "origin"
+    ]);
+    expect(actionButton().disabled).toBe(true);
+    expect(postedMessages("pushTag")).toHaveLength(0);
+
+    // When: a remote is selected and confirmed
+    selectRemote("origin");
+    fire(actionButton(), "click");
+
+    // Then: one push request carries the selected name
+    expect(postedMessages("pushTag")).toStrictEqual([
+      { command: "pushTag", repo: TEST_REPO, tagName: LISTED_TAG, selectedRemote: "origin" }
+    ]);
+  });
+
+  // Case: TC-872
+  it("drops the pending lookup when the repository is left and returned to (TC-872)", async () => {
+    // Given: a lookup is pending for the displayed repository
+    loadVisibleTag();
+    choosePushTag(visibleTagBadge());
+    const abandoned = lookups()[0];
+    vi.mocked(vscode.postMessage).mockClear();
+
+    // When: another repository is selected and the first one is selected again
+    dispatchMessage({ command: "selectRepo", repo: OTHER_REPO });
+    await restoreTestRepo();
+    settleLoads();
+
+    // Then: returning alone sent neither a lookup nor a push
+    expect(lookups()).toHaveLength(0);
+    expect(postedMessages("pushTag")).toHaveLength(0);
+
+    // When: the old reply arrives
+    replyTo(abandoned, ["github"]);
+
+    // Then: it opens nothing
+    expect(isDialogOpen()).toBe(false);
+
+    // When: Push Tag is chosen again
+    loadVisibleTag();
+    choosePushTag(visibleTagBadge());
+
+    // Then: a new lookup with a new request id is posted, and its reply opens the dialog
+    expect(lookups()).toHaveLength(1);
+    expect(lookups()[0].requestId).not.toBe(abandoned.requestId);
+    replyTo(lookups()[0], ["github"]);
+    expect(isDialogOpen()).toBe(true);
+  });
+
+  // Case: TC-874
+  it.each([
+    { label: "the confirmation", remotes: ["github"], prepare: () => {} },
+    {
+      label: "the form with a remote selected",
+      remotes: ["github", "origin"],
+      prepare: () => selectRemote("github")
+    }
+  ])("closes $label when a soft refresh brings changes (TC-874)", ({ remotes, prepare }) => {
+    // Given: the Push Tag dialog is open over an idle view
+    loadVisibleTagAndSettle();
+    choosePushTag(visibleTagBadge());
+    replyTo(lookups()[0], remotes);
+    prepare();
+    expect(isDialogOpen()).toBe(true);
+    const staleAction = actionButton();
+    vi.clearAllMocks();
+
+    // When: a soft refresh receives a commit list with changes
+    startSoftRefresh();
+    answerSoftRefreshWithChanges();
+
+    // Then: the dialog is closed and its button no longer pushes
+    expect(isDialogOpen()).toBe(false);
+    staleAction.click();
+    expect(postedMessages("pushTag")).toHaveLength(0);
+  });
+
+  // Case: TC-875
+  it.each([
+    { label: "the confirmation", remotes: ["github"], prepare: () => {}, selected: "github" },
+    {
+      label: "the form with a remote selected",
+      remotes: ["github", "origin"],
+      prepare: () => selectRemote("origin"),
+      selected: "origin"
+    }
+  ])("keeps $label across a soft refresh without changes (TC-875)", (variant) => {
+    // Given: the Push Tag dialog is open over the commits the refresh will return again
+    loadVisibleTagAndSettle();
+    choosePushTag(visibleTagBadge());
+    replyTo(lookups()[0], variant.remotes);
+    variant.prepare();
+    vi.clearAllMocks();
+
+    // When: a soft refresh receives branches and commits identical to the current data
+    startSoftRefresh();
+    loadBranchesResponse(false);
+    loadCommits({ commits: visibleTagCommits(), worktrees: NO_WORKTREES, hard: false });
+
+    // Then: the dialog is still open with its selection
+    expect(dialogs.hideDialog).not.toHaveBeenCalled();
+    expect(isDialogOpen()).toBe(true);
+    if (variant.remotes.length > 1) {
+      expect((document.getElementById("dialogInput0") as HTMLSelectElement).value).toBe(
+        variant.selected
+      );
+    }
+
+    // When: the user confirms afterwards
+    fire(actionButton(), "click");
+
+    // Then: one push request is posted
+    expect(postedMessages("pushTag")).toStrictEqual([
+      { command: "pushTag", repo: TEST_REPO, tagName: RAW_TAG, selectedRemote: variant.selected }
+    ]);
+  });
+
+  // Case: TC-876
+  it.each([
+    { label: "no dialog is open", openOther: false },
+    { label: "another dialog has opened", openOther: true }
+  ])("starts one soft refresh on success while $label (TC-876)", ({ openOther }) => {
+    // Given: the displayed repository, optionally with an unrelated dialog on screen
+    if (openOther) dialogs.showConfirmationDialog(CONFIRMATION_MESSAGE, vi.fn(), null);
+    vi.clearAllMocks();
+
+    // When: the push result reports success for the displayed repository
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: "v177", status: null });
+
+    // Then: exactly one soft refresh starts; the result itself hides and shows nothing
+    expect(softRefreshes()).toEqual([expect.objectContaining({ hard: false })]);
+    expect(dialogs.hideDialog).not.toHaveBeenCalled();
+    expect(dialogs.isErrorDialogActive()).toBe(false);
+    expect(isDialogOpen()).toBe(openOther);
+    if (openOther) expect(dialogElem().textContent).toContain(CONFIRMATION_MESSAGE);
+    expectStatusNoticeUnchanged();
+  });
+
+  // Case: TC-879
+  it.each([
+    { label: "an invalid target", outcome: { reason: "invalidTarget" }, detail: INVALID_TARGET },
+    { label: "a failed recheck", outcome: { reason: "lookupFailed" }, detail: LOOKUP_FAILED },
+    { label: "a rejection", outcome: { status: "rejected <b>x</b>" }, detail: "rejected <b>x</b>" },
+    { label: "an empty failure output", outcome: { status: "" }, detail: PUSH_TAG_ERROR_TITLE }
+  ])("reports $label in the status notice while another dialog is open (TC-879)", (variant) => {
+    // Given: an unrelated dialog is open for the displayed repository
+    dialogs.showConfirmationDialog(CONFIRMATION_MESSAGE, vi.fn(), null);
+    vi.clearAllMocks();
+
+    // When: the failure arrives for the displayed repository
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: RAW_TAG, ...variant.outcome });
+
+    // Then: the notice is visible and names the repository, the tag and the reason as plain text
+    expect(statusNotice.classList.contains("visuallyHidden")).toBe(false);
+    expect(statusNotice.textContent).toBe(`${TEST_REPO}: tag ${RAW_TAG} — ${variant.detail}`);
+    expect(statusNotice.childElementCount).toBe(0);
+
+    // And: the open dialog is untouched, no error dialog replaced it and nothing is refreshed
+    expect(dialogs.hideDialog).not.toHaveBeenCalled();
+    expect(dialogs.isErrorDialogActive()).toBe(false);
+    expect(isDialogOpen()).toBe(true);
+    expect(dialogElem().textContent).toContain(CONFIRMATION_MESSAGE);
+    expect(softRefreshes()).toHaveLength(0);
+  });
+
+  // Case: TC-879
+  it.each([
+    { label: "an invalid target", outcome: { reason: "invalidTarget" }, detail: INVALID_TARGET },
+    { label: "a failed recheck", outcome: { reason: "lookupFailed" }, detail: LOOKUP_FAILED },
+    { label: "a rejection", outcome: { status: "rejected <b>x</b>" }, detail: "rejected <b>x</b>" },
+    { label: "an empty failure output", outcome: { status: "" }, detail: PUSH_TAG_ERROR_TITLE }
+  ])(
+    "reports $label in the status notice for a repository no longer displayed (TC-879)",
+    (variant) => {
+      // Given: no dialog is open and the result belongs to another repository
+      vi.clearAllMocks();
+
+      // When: the failure arrives for that repository
+      dispatchMessage({
+        command: "pushTag",
+        repo: OTHER_REPO,
+        tagName: RAW_TAG,
+        ...variant.outcome
+      });
+
+      // Then: the notice is visible and names that repository, the tag and the reason as plain text
+      expect(statusNotice.classList.contains("visuallyHidden")).toBe(false);
+      expect(statusNotice.textContent).toBe(`${OTHER_REPO}: tag ${RAW_TAG} — ${variant.detail}`);
+      expect(statusNotice.childElementCount).toBe(0);
+
+      // And: no dialog opens and nothing is refreshed
+      expect(isDialogOpen()).toBe(false);
+      expect(softRefreshes()).toHaveLength(0);
+    }
+  );
+
+  // Case: TC-880
+  it("never resends after a missing result and handles a late one on arrival (TC-880)", async () => {
+    // Given: a confirmed push whose result does not arrive
+    loadVisibleTagAndSettle();
+    choosePushTag(visibleTagBadge());
+    replyTo(lookups()[0], ["github"]);
+    fire(actionButton(), "click");
+    expect(postedMessages("pushTag")).toHaveLength(1);
+    vi.mocked(vscode.postMessage).mockClear();
+
+    // When: time passes without a result
+    await flushMicrotasks();
+    flushFrames();
+
+    // Then: nothing is posted while waiting
+    expect(vscode.postMessage).not.toHaveBeenCalled();
+
+    // When: the user retries by hand
+    choosePushTag(visibleTagBadge());
+
+    // Then: the retry is one new lookup and no push
+    expect(lookups()).toHaveLength(1);
+    expect(postedMessages("pushTag")).toHaveLength(0);
+    const retry = lookups()[0];
+
+    // When: the late result of the first push arrives while that lookup is pending
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: RAW_TAG, status: "rejected" });
+
+    // Then: it is shown as a failure result and nothing is pushed again
+    expectErrorDialog(PUSH_TAG_ERROR_TITLE, "rejected");
+    expect(postedMessages("pushTag")).toHaveLength(0);
+    expect(softRefreshes()).toHaveLength(0);
+
+    // When: the error is dismissed and the pending lookup's own reply arrives
+    dialogs.hideDialog();
+    replyTo(retry, ["github"]);
+
+    // Then: the pending lookup still opens its dialog, and no push was sent on its own
+    expect(isDialogOpen()).toBe(true);
+    expect(dialogElem().textContent).toContain(`Push tag ${RAW_TAG} to github?`);
+    expect(postedMessages("pushTag")).toHaveLength(0);
+  });
+});

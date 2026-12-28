@@ -528,7 +528,7 @@ Use the same full-hash membership set for each constructed graph row.
 > Status: active
 > Supersedes: -
 > Signature: `interface RequestGetPushTagRemotes { command: "getPushTagRemotes"; repo: string; tagName: string; requestId: string }` / `interface ResponseGetPushTagRemotes extends RequestGetPushTagRemotes { remotes: string[] | null }` / `interface RequestPushTag { command: "pushTag"; repo: string; tagName: string; selectedRemote: string }` / `type ResponsePushTag = { command: "pushTag"; repo: string; tagName: string } & ({ reason: "invalidTarget" | "lookupFailed"; status?: never } | { status: GitCommandStatus; reason?: never })`
-> Target Path: `src/types.ts` (the four declarations and their membership in `RequestMessage` / `ResponseMessage`; to be updated to line ranges after implementation)
+> Target Path: `src/types.ts:747-768` (the four declarations), `src/types.ts:1081, 1095` (`RequestMessage` members), `src/types.ts:1130, 1144` (`ResponseMessage` members)
 > Test File: `tests/src/types.test.ts`
 
 Compile-time contract of the two Push Tag command pairs. The cases compile small contract files against the real `src/types.ts` with the `tsc` diagnostic harness introduced for S10, keep each positive control compiling and assert only the intended negative diagnostics; Vitest type assertions alone cannot prove that `reason` and `status` exclude each other. Runtime routing and guards belong to `src/gitGraphView-test/01-message-routing-02.md` S51. The branch `push` contracts in S3, S5 and S6 stay active and unchanged.

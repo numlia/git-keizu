@@ -7486,3 +7486,542 @@ describe("GitKeizuView host HTML toolbar buttons, list name and status notice (S
     expect(settings).toHaveLength(CONFIGURATION_ENTRY_COUNT);
   });
 });
+
+// S51: Push Tag remote lookup and confirmed push routing
+// @see docs/testing/perspectives/src/gitGraphView-test/01-message-routing-02.md
+describe("GitKeizuView Push Tag remote lookup and confirmed push routing (S51)", () => {
+  const OID = "e2cbbe918cd5f1c3b8582c712fdee3ad7ee29833";
+  const REQUEST_ID = "0c4f3f52-7a51-4f0e-9a43-2f1d6c0b8e11";
+  const getTagPushRemotesMock = vi.fn();
+  const getTagPushObjectIdMock = vi.fn();
+  const pushTagMock = vi.fn();
+  const preparePushMock = vi.fn();
+  const getRemotesMock = vi.fn();
+  const pushToUpstreamMock = vi.fn();
+  const pushWithUpstreamMock = vi.fn();
+  const mockDataSource = {
+    getTagPushRemotes: getTagPushRemotesMock,
+    getTagPushObjectId: getTagPushObjectIdMock,
+    pushTag: pushTagMock,
+    preparePush: preparePushMock,
+    getRemotes: getRemotesMock,
+    pushToUpstream: pushToUpstreamMock,
+    pushWithUpstream: pushWithUpstreamMock
+  } as unknown as DataSource;
+  /** What `repoManager.getRepos()` returns; a test removes a key to unregister the repository. */
+  let repos: Record<string, string>;
+
+  interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+  }
+
+  function createDeferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((resolvePromise) => {
+      resolve = resolvePromise;
+    });
+    return { promise, resolve };
+  }
+
+  /** Let the handler run up to its next unresolved read. */
+  function settle(): Promise<void> {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+
+  async function openView(dataSource: DataSource | null): Promise<void> {
+    GitKeizuView.currentPanel?.dispose();
+    GitKeizuView.currentPanel = undefined;
+    mocks.messageHandler.current = null;
+    await GitKeizuView.createOrShow(
+      "/test/extension",
+      dataSource as DataSource,
+      {
+        getLastActiveRepo: vi.fn(() => null),
+        isAvatarStorageAvailable: vi.fn(() => false),
+        waitForAvatarStorage: vi.fn().mockResolvedValue(undefined),
+        setLastActiveRepo: vi.fn()
+      } as unknown as ExtensionState,
+      { registerView: vi.fn(), deregisterView: vi.fn() } as unknown as AvatarManager,
+      {
+        getRepos: mocks.getRepos,
+        registerViewCallback: vi.fn(),
+        deregisterViewCallback: vi.fn(),
+        setRepoState: vi.fn(),
+        checkReposExist: vi.fn()
+      } as unknown as RepoManager,
+      savedDiffs
+    );
+    // Only what the tag commands do is counted.
+    mocks.postMessage.mockClear();
+    mocks.mute.mockClear();
+    mocks.unmute.mockClear();
+  }
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    mocks.retainContextWhenHidden.mockReturnValue(true);
+    repos = { [TEST_REPO]: "Test Repo" };
+    mocks.getRepos.mockImplementation(() => repos);
+    getTagPushRemotesMock.mockResolvedValue(["github", "origin"]);
+    getTagPushObjectIdMock.mockResolvedValue(OID);
+    pushTagMock.mockResolvedValue(null);
+    await openView(mockDataSource);
+  });
+
+  afterEach(() => {
+    GitKeizuView.currentPanel?.dispose();
+    GitKeizuView.currentPanel = undefined;
+  });
+
+  function send(message: Record<string, unknown>): Promise<void> {
+    return mocks.messageHandler.current!(message);
+  }
+
+  function lookupRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      command: "getPushTagRemotes",
+      repo: TEST_REPO,
+      tagName: "v177",
+      requestId: REQUEST_ID,
+      ...overrides
+    };
+  }
+
+  function pushRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      command: "pushTag",
+      repo: TEST_REPO,
+      tagName: "v177",
+      selectedRemote: "github",
+      ...overrides
+    };
+  }
+
+  /**
+   * The watcher is muted only around command work and released as often as it was muted,
+   * and a tag command never goes through the branch push helpers.
+   */
+  function expectWatcherReleased(commandRuns: number): void {
+    expect(mocks.mute).toHaveBeenCalledTimes(commandRuns);
+    expect(mocks.unmute).toHaveBeenCalledTimes(commandRuns);
+    expect(preparePushMock).toHaveBeenCalledTimes(0);
+    expect(getRemotesMock).toHaveBeenCalledTimes(0);
+    expect(pushToUpstreamMock).toHaveBeenCalledTimes(0);
+    expect(pushWithUpstreamMock).toHaveBeenCalledTimes(0);
+  }
+
+  function expectNoGitWork(): void {
+    expect(getTagPushRemotesMock).toHaveBeenCalledTimes(0);
+    expect(getTagPushObjectIdMock).toHaveBeenCalledTimes(0);
+    expect(pushTagMock).toHaveBeenCalledTimes(0);
+  }
+
+  const stringOrEmpty = (value: unknown) => (typeof value === "string" ? value : "");
+
+  const unavailableRepos = [
+    { label: "a missing repo", repo: undefined },
+    { label: "a numeric repo", repo: 42 },
+    { label: "a null repo", repo: null },
+    { label: "an array holding the registered repo", repo: [TEST_REPO] },
+    { label: "an empty repo", repo: "" },
+    { label: "an unregistered repo", repo: "/unknown/repo" },
+    { label: "the inherited key toString", repo: "toString" },
+    { label: "the inherited key __proto__", repo: "__proto__" }
+  ];
+
+  describe("getPushTagRemotes", () => {
+    // Case: TC-458
+    it.each([
+      { label: "two remotes", remotes: ["github", "origin"] },
+      { label: "no remote", remotes: [] }
+    ])("replies with the list read for $label and nothing else (TC-458)", async ({ remotes }) => {
+      // Given: a registered repository whose list read resolves
+      getTagPushRemotesMock.mockResolvedValue(remotes);
+
+      // When: the lookup arrives with a property the contract does not know
+      await send(lookupRequest({ selectedRemote: "origin", extra: "ignored" }));
+
+      // Then: one reply built from the named fields only
+      expect(sentMessages("getPushTagRemotes")).toStrictEqual([
+        {
+          command: "getPushTagRemotes",
+          repo: TEST_REPO,
+          tagName: "v177",
+          requestId: REQUEST_ID,
+          remotes
+        }
+      ]);
+      expect(getTagPushRemotesMock).toHaveBeenCalledTimes(1);
+      expect(getTagPushRemotesMock).toHaveBeenCalledWith(TEST_REPO);
+      expect(getTagPushObjectIdMock).toHaveBeenCalledTimes(0);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-459
+    it.each(unavailableRepos)("answers remotes: null for $label (TC-459)", async ({ repo }) => {
+      // When: the lookup names a repository the host cannot accept
+      await send(lookupRequest({ repo }));
+
+      // Then: the request is answered, not dropped, and nothing is read
+      expect(sentMessages("getPushTagRemotes")).toStrictEqual([
+        {
+          command: "getPushTagRemotes",
+          repo: stringOrEmpty(repo),
+          tagName: "v177",
+          requestId: REQUEST_ID,
+          remotes: null
+        }
+      ]);
+      expectNoGitWork();
+      expectWatcherReleased(0);
+    });
+
+    // Case: TC-459
+    it("answers remotes: null while the data source is unavailable (TC-459)", async () => {
+      // Given: a view without a data source
+      await openView(null);
+
+      // When: the lookup arrives for a registered repository
+      await send(lookupRequest());
+
+      // Then: the request is answered, not dropped
+      expect(sentMessages("getPushTagRemotes")).toStrictEqual([
+        {
+          command: "getPushTagRemotes",
+          repo: TEST_REPO,
+          tagName: "v177",
+          requestId: REQUEST_ID,
+          remotes: null
+        }
+      ]);
+      expectNoGitWork();
+      expectWatcherReleased(0);
+    });
+
+    // Case: TC-460
+    it.each([
+      { label: "resolves null", arrange: () => getTagPushRemotesMock.mockResolvedValue(null) },
+      {
+        label: "rejects",
+        arrange: () => getTagPushRemotesMock.mockRejectedValue(new Error("read failed"))
+      }
+    ])("answers remotes: null when the list read $label (TC-460)", async ({ arrange }) => {
+      // Given: the list cannot be read
+      arrange();
+
+      // When: the lookup is handled; a rejection here would fail the test
+      await send(lookupRequest());
+
+      // Then: the failure is reported as null, which is not an empty list
+      expect(sentMessages("getPushTagRemotes")).toStrictEqual([
+        {
+          command: "getPushTagRemotes",
+          repo: TEST_REPO,
+          tagName: "v177",
+          requestId: REQUEST_ID,
+          remotes: null
+        }
+      ]);
+      expect(getTagPushRemotesMock).toHaveBeenCalledTimes(1);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expectWatcherReleased(1);
+    });
+  });
+
+  describe("pushTag", () => {
+    function stoppedReply(reason: "invalidTarget" | "lookupFailed", overrides = {}) {
+      return { command: "pushTag", repo: TEST_REPO, tagName: "v177", reason, ...overrides };
+    }
+
+    // Case: TC-461
+    it("reads the list, the tag and the list again before the single dispatch (TC-461)", async () => {
+      // Given: every data source call is recorded, and the reads of the push request are held
+      const order: string[] = [];
+      const tagRead = createDeferred<string | null>();
+      const finalList = createDeferred<string[] | null>();
+      getTagPushRemotesMock
+        .mockImplementationOnce(async (repo: string) => {
+          order.push(`list ${repo}`);
+          return ["github", "origin"];
+        })
+        .mockImplementationOnce((repo: string) => {
+          order.push(`list ${repo}`);
+          return finalList.promise;
+        });
+      getTagPushObjectIdMock.mockImplementation((repo: string, tagName: string) => {
+        order.push(`tag ${repo} ${tagName}`);
+        return tagRead.promise;
+      });
+      pushTagMock.mockImplementation(async (...args: string[]) => {
+        order.push(`push ${args.join(" ")}`);
+        return null;
+      });
+
+      // When: the lookup completes and the confirmed push starts
+      await send(lookupRequest({ tagName: "v/a" }));
+      expect(order).toEqual([`list ${TEST_REPO}`]);
+      const handled = send(pushRequest({ tagName: "v/a" }));
+      await settle();
+
+      // Then: only the tag read has started, and the watcher is held for the command
+      expect(order).toEqual([`list ${TEST_REPO}`, `tag ${TEST_REPO} v/a`]);
+      expect(mocks.mute).toHaveBeenCalledTimes(2);
+      expect(mocks.unmute).toHaveBeenCalledTimes(1);
+
+      // When: the tag read resolves
+      tagRead.resolve(OID);
+      await settle();
+
+      // Then: the list is read again and nothing is dispatched yet
+      expect(order).toEqual([`list ${TEST_REPO}`, `tag ${TEST_REPO} v/a`, `list ${TEST_REPO}`]);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expect(sentMessages("pushTag")).toEqual([]);
+
+      // When: the final list resolves
+      finalList.resolve(["github", "origin"]);
+      await handled;
+
+      // Then: the object that was read is pushed once and the status is returned alone
+      expect(order).toEqual([
+        `list ${TEST_REPO}`,
+        `tag ${TEST_REPO} v/a`,
+        `list ${TEST_REPO}`,
+        `push ${TEST_REPO} v/a github ${OID}`
+      ]);
+      expect(sentMessages("pushTag")).toStrictEqual([
+        { command: "pushTag", repo: TEST_REPO, tagName: "v/a", status: null }
+      ]);
+      expect(sentMessages("pushTag")[0]).not.toHaveProperty("reason");
+      expectWatcherReleased(2);
+    });
+
+    // Case: TC-462
+    it.each(unavailableRepos)("answers invalidTarget for $label (TC-462)", async ({ repo }) => {
+      // When: the confirmed push names a repository the host cannot accept
+      await send(pushRequest({ repo }));
+
+      // Then: the request is answered without a status and without touching Git
+      expect(sentMessages("pushTag")).toStrictEqual([
+        stoppedReply("invalidTarget", { repo: stringOrEmpty(repo) })
+      ]);
+      expect(sentMessages("pushTag")[0]).not.toHaveProperty("status");
+      expectNoGitWork();
+      expectWatcherReleased(0);
+    });
+
+    // Case: TC-462
+    it("answers invalidTarget while the data source is unavailable (TC-462)", async () => {
+      // Given: a view without a data source
+      await openView(null);
+
+      // When: the confirmed push arrives for a registered repository
+      await send(pushRequest());
+
+      // Then: the request is answered, not dropped
+      expect(sentMessages("pushTag")).toStrictEqual([stoppedReply("invalidTarget")]);
+      expectNoGitWork();
+      expectWatcherReleased(0);
+    });
+
+    // Case: TC-463
+    it.each([
+      { label: "a missing tag name", tagName: undefined },
+      { label: "a numeric tag name", tagName: 177 },
+      { label: "an empty tag name", tagName: "" },
+      { label: "a tag name carrying a refspec", tagName: "v:refs/heads/x" },
+      { label: "a tag name with a revision range", tagName: "a..b" }
+    ])("rejects $label before any Git read (TC-463)", async ({ tagName }) => {
+      // When: the confirmed push carries a malformed tag name
+      await send(pushRequest({ tagName }));
+
+      // Then: invalidTarget, with no read and no dispatch
+      expect(sentMessages("pushTag")).toStrictEqual([
+        stoppedReply("invalidTarget", { tagName: stringOrEmpty(tagName) })
+      ]);
+      expectNoGitWork();
+      expectWatcherReleased(0);
+    });
+
+    // Case: TC-464
+    it.each([
+      { label: "a missing remote", selectedRemote: undefined },
+      { label: "a null remote", selectedRemote: null },
+      { label: "a numeric remote", selectedRemote: 1 },
+      { label: "an empty remote", selectedRemote: "" },
+      { label: "an option-like remote", selectedRemote: "-bad" },
+      { label: "a URL", selectedRemote: "https://example.com/r.git" }
+    ])("rejects $label before any Git read (TC-464)", async ({ selectedRemote }) => {
+      // When: the confirmed push carries a malformed destination
+      await send(pushRequest({ selectedRemote }));
+
+      // Then: invalidTarget, with no read and no dispatch
+      expect(sentMessages("pushTag")).toStrictEqual([stoppedReply("invalidTarget")]);
+      expectNoGitWork();
+      expectWatcherReleased(0);
+    });
+
+    // Case: TC-465
+    it.each([
+      { label: "resolves null", arrange: () => getTagPushObjectIdMock.mockResolvedValue(null) },
+      {
+        label: "rejects",
+        arrange: () => getTagPushObjectIdMock.mockRejectedValue(new Error("read failed"))
+      }
+    ])("answers invalidTarget when the tag read $label (TC-465)", async ({ arrange }) => {
+      // Given: the exact tag cannot be resolved
+      arrange();
+
+      // When: the confirmed push is handled
+      await send(pushRequest());
+
+      // Then: the list is not read again and nothing is dispatched
+      expect(sentMessages("pushTag")).toStrictEqual([stoppedReply("invalidTarget")]);
+      expect(getTagPushObjectIdMock).toHaveBeenCalledTimes(1);
+      expect(getTagPushObjectIdMock).toHaveBeenCalledWith(TEST_REPO, "v177");
+      expect(getTagPushRemotesMock).toHaveBeenCalledTimes(0);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-466
+    it.each([
+      { label: "resolves null", arrange: () => getTagPushRemotesMock.mockResolvedValue(null) },
+      {
+        label: "rejects",
+        arrange: () => getTagPushRemotesMock.mockRejectedValue(new Error("read failed"))
+      }
+    ])("answers lookupFailed when the final list read $label (TC-466)", async ({ arrange }) => {
+      // Given: the tag resolves but the destination cannot be rechecked
+      arrange();
+
+      // When: the confirmed push is handled
+      await send(pushRequest());
+
+      // Then: the failed recheck is reported without a status and nothing is dispatched
+      expect(sentMessages("pushTag")).toStrictEqual([stoppedReply("lookupFailed")]);
+      expect(sentMessages("pushTag")[0]).not.toHaveProperty("status");
+      expect(getTagPushObjectIdMock).toHaveBeenCalledTimes(1);
+      expect(getTagPushRemotesMock).toHaveBeenCalledTimes(1);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-467
+    it.each([
+      { label: "is empty", remotes: [] },
+      { label: "holds only another remote", remotes: ["origin"] },
+      { label: "holds the name in another case", remotes: ["GitHub"] }
+    ])("answers invalidTarget when the final list $label (TC-467)", async ({ remotes }) => {
+      // Given: github is no longer registered under that exact name
+      getTagPushRemotesMock.mockResolvedValue(remotes);
+
+      // When: the confirmed push for github is handled
+      await send(pushRequest());
+
+      // Then: nothing is dispatched and no remaining name is used instead
+      expect(sentMessages("pushTag")).toStrictEqual([stoppedReply("invalidTarget")]);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-468
+    it.each([
+      { label: "another remote was added", remotes: ["github", "new", "origin"] },
+      { label: "the other remote was removed", remotes: ["github"] }
+    ])("still pushes to the selected remote after $label (TC-468)", async ({ remotes }) => {
+      // Given: the lookup offered github and origin, and the list changed afterwards
+      await send(lookupRequest());
+      getTagPushRemotesMock.mockResolvedValue(remotes);
+
+      // When: the confirmed push for github is handled
+      await send(pushRequest());
+
+      // Then: one dispatch to github with the object that was read
+      expect(pushTagMock).toHaveBeenCalledTimes(1);
+      expect(pushTagMock).toHaveBeenCalledWith(TEST_REPO, "v177", "github", OID);
+      expect(sentMessages("pushTag")).toStrictEqual([
+        { command: "pushTag", repo: TEST_REPO, tagName: "v177", status: null }
+      ]);
+      expectWatcherReleased(2);
+    });
+
+    // Case: TC-469
+    it("answers invalidTarget when the repository disappears during the reads (TC-469)", async () => {
+      // Given: the repository is unregistered while the final list is being read
+      getTagPushRemotesMock.mockImplementation(async () => {
+        delete repos[TEST_REPO];
+        return ["github", "origin"];
+      });
+
+      // When: the confirmed push is handled
+      await send(pushRequest());
+
+      // Then: both reads ran, but the recheck right before dispatch stops the push
+      expect(getTagPushObjectIdMock).toHaveBeenCalledTimes(1);
+      expect(getTagPushRemotesMock).toHaveBeenCalledTimes(1);
+      expect(sentMessages("pushTag")).toStrictEqual([stoppedReply("invalidTarget")]);
+      expect(pushTagMock).toHaveBeenCalledTimes(0);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-470
+    it.each([
+      { label: "success", status: null },
+      { label: "a rejection text", status: " ! [rejected]        v177 -> v177 (already exists)" },
+      { label: "an empty failure output", status: "" }
+    ])("passes the Git status through for $label (TC-470)", async ({ status }) => {
+      // Given: the dispatch resolves with that status
+      pushTagMock.mockResolvedValue(status);
+
+      // When: the confirmed push is handled
+      await send(pushRequest());
+
+      // Then: the status is returned unchanged, without a reason, after one dispatch
+      expect(sentMessages("pushTag")).toStrictEqual([
+        { command: "pushTag", repo: TEST_REPO, tagName: "v177", status }
+      ]);
+      expect(sentMessages("pushTag")[0]).not.toHaveProperty("reason");
+      expect(pushTagMock).toHaveBeenCalledTimes(1);
+      expect(pushTagMock).toHaveBeenCalledWith(TEST_REPO, "v177", "github", OID);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-471
+    it.each([
+      { label: "an Error", thrown: new Error("boom"), status: "boom" },
+      { label: "a non-Error value", thrown: "x", status: "x" }
+    ])("reports a dispatch that throws $label as a failure status (TC-471)", async (variant) => {
+      // Given: the dispatch rejects
+      pushTagMock.mockRejectedValue(variant.thrown);
+
+      // When: the confirmed push is handled; a rejection here would fail the test
+      await send(pushRequest());
+
+      // Then: the thrown value becomes the status text
+      expect(sentMessages("pushTag")).toStrictEqual([
+        { command: "pushTag", repo: TEST_REPO, tagName: "v177", status: variant.status }
+      ]);
+      expect(pushTagMock).toHaveBeenCalledTimes(1);
+      expectWatcherReleased(1);
+    });
+
+    // Case: TC-472
+    it("handles two identical requests independently (TC-472)", async () => {
+      // When: the same valid request is sent twice
+      await send(pushRequest());
+      await send(pushRequest());
+
+      // Then: each request did its own reads and its own dispatch
+      expect(getTagPushObjectIdMock).toHaveBeenCalledTimes(2);
+      expect(getTagPushRemotesMock).toHaveBeenCalledTimes(2);
+      expect(pushTagMock).toHaveBeenCalledTimes(2);
+      expect(sentMessages("pushTag")).toStrictEqual([
+        { command: "pushTag", repo: TEST_REPO, tagName: "v177", status: null },
+        { command: "pushTag", repo: TEST_REPO, tagName: "v177", status: null }
+      ]);
+      expectWatcherReleased(2);
+    });
+  });
+});

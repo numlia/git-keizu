@@ -28,8 +28,10 @@ vi.mock("../../web/utils", () => {
 import type * as GG from "../../src/types";
 import { recordRecentAction } from "../../web/contextMenu";
 import {
+  isDialogActive,
   showCheckboxDialog,
   showConfirmationDialog,
+  showErrorDialog,
   showFormDialog,
   showRefInputDialog,
   showSelectDialog
@@ -38,7 +40,9 @@ import { type BranchPathMode, PathHighlightMode } from "../../web/pathHighlight"
 import {
   buildRefContextMenuItems,
   checkoutBranchAction,
+  clearPendingPushTagLookup,
   parseRemoteRef,
+  receivePushTagRemotes,
   showDeleteBranchDialog,
   showPushRemoteDialog
 } from "../../web/refMenu";
@@ -2845,4 +2849,443 @@ describe("Highlight path submenu for branches (S26)", () => {
       expect(recentIdsOf(menu)).toEqual(variant.recentIds);
     }
   );
+});
+
+// S28: Push Tag remote lookup, choose-and-confirm dialog and exact submission
+// @see docs/testing/perspectives/web/refMenu-test/03-context-menu-recent-actions-01.md
+describe("Push Tag remote lookup and choose-and-confirm dialog (S28)", () => {
+  // crypto.randomUUID() is typed as a dashed template literal, so the stub values are widened here.
+  type RequestId = ReturnType<typeof crypto.randomUUID>;
+  const REQUEST_A = "lookup-a" as RequestId;
+  const REQUEST_B = "lookup-b" as RequestId;
+  const REQUEST_C = "lookup-c" as RequestId;
+  const PRIOR_DOCUMENT_REQUEST = "lookup-from-a-prior-document";
+  const ERROR_TITLE = "Unable to Push Tag";
+  const LOOKUP_FAILED = "Unable to verify the list of remotes.";
+  const NO_REMOTES = "This repository has no remotes configured.";
+  const PLACEHOLDER = "Select a remote";
+  const PUSH_ACTION = "Push";
+
+  let randomUUIDSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearPendingPushTagLookup();
+    vi.mocked(isDialogActive).mockReturnValue(false);
+    randomUUIDSpy = vi
+      .spyOn(crypto, "randomUUID")
+      .mockReturnValueOnce(REQUEST_A)
+      .mockReturnValueOnce(REQUEST_B)
+      .mockReturnValueOnce(REQUEST_C);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(escapeHtml).mockImplementation((str: string) => str);
+    clearPendingPushTagLookup();
+  });
+
+  function clickPushTag(tagName = "v177"): void {
+    const menu = buildRefContextMenuItems(REPO, tagName, createMockElement(["tag"]), false, "main");
+    const pushTagItem = findMenuItem(menu, "Push Tag&#8230;");
+    expect(pushTagItem).toBeDefined();
+    pushTagItem!.onClick();
+  }
+
+  function reply(
+    remotes: string[] | null,
+    requestId: string = REQUEST_A,
+    overrides: Partial<GG.ResponseGetPushTagRemotes> = {}
+  ): GG.ResponseGetPushTagRemotes {
+    return {
+      command: "getPushTagRemotes",
+      repo: REPO,
+      tagName: "v177",
+      requestId,
+      remotes,
+      ...overrides
+    };
+  }
+
+  function openedDialogs(): number {
+    return (
+      vi.mocked(showConfirmationDialog).mock.calls.length +
+      vi.mocked(showFormDialog).mock.calls.length +
+      vi.mocked(showErrorDialog).mock.calls.length
+    );
+  }
+
+  function sentCommands(): string[] {
+    return vi.mocked(sendMessage).mock.calls.map((call) => call[0].command);
+  }
+
+  function confirmSingleRemote(): void {
+    vi.mocked(showConfirmationDialog).mock.calls[0][1]();
+  }
+
+  function submitForm(value: string): void {
+    vi.mocked(showFormDialog).mock.calls[0][3]([value]);
+  }
+
+  /** A stand-in for the rendered form: the select with its options and the action button. */
+  function renderFormElements(extraValues: string[] = []) {
+    const inputs = vi.mocked(showFormDialog).mock.calls[0][1];
+    const input = inputs[0];
+    if (input.type !== "select") {
+      throw new Error("Expected the Push Tag form to hold one select.");
+    }
+    const dialogElement = document.createElement("div");
+    const select = document.createElement("select");
+    select.id = "dialogInput0";
+    for (const value of [...input.options.map((option) => option.value), ...extraValues]) {
+      const option = document.createElement("option");
+      option.value = value;
+      select.append(option);
+    }
+    select.value = input.default;
+    const action = document.createElement("button");
+    action.id = "dialogAction";
+    dialogElement.append(select, action);
+    const afterCreate = vi.mocked(showFormDialog).mock.calls[0][5];
+    expect(afterCreate).toBeTypeOf("function");
+    afterCreate!(dialogElement);
+    const choose = (value: string, eventName: "input" | "change") => {
+      select.value = value;
+      select.dispatchEvent(new Event(eventName));
+    };
+    return { select, action, choose };
+  }
+
+  it("sends a fresh lookup on every invocation and nothing else (TC-136)", () => {
+    // Case: TC-136
+    // When: Push Tag is chosen for v177
+    clickPushTag();
+
+    // Then: exactly the lookup is sent; no dialog, no push, no recent action
+    expect(randomUUIDSpy).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendMessage).mock.calls).toEqual([
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_A }]
+    ]);
+    expect(openedDialogs()).toBe(0);
+    expect(recordRecentAction).toHaveBeenCalledTimes(0);
+
+    // When: it is chosen again
+    clickPushTag();
+
+    // Then: another lookup carries a new request id
+    expect(vi.mocked(sendMessage).mock.calls).toEqual([
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_A }],
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_B }]
+    ]);
+    expect(openedDialogs()).toBe(0);
+    expect(recordRecentAction).toHaveBeenCalledTimes(0);
+  });
+
+  it("ignores replies for a prior document and for a replaced attempt (TC-137)", () => {
+    // Case: TC-137
+    // Given: two invocations for the same repo and tag, so only B is pending
+    clickPushTag();
+    clickPushTag();
+
+    // When: a reply from a prior webview document and the reply for A arrive
+    receivePushTagRemotes(reply(["github"], PRIOR_DOCUMENT_REQUEST));
+    receivePushTagRemotes(reply(["github"], REQUEST_A));
+
+    // Then: neither opens a dialog
+    expect(openedDialogs()).toBe(0);
+
+    // When: the reply for B arrives
+    receivePushTagRemotes(reply(["github"], REQUEST_B));
+
+    // Then: the pending key was still in place and the dialog opens once
+    expect(showConfirmationDialog).toHaveBeenCalledTimes(1);
+    expect(openedDialogs()).toBe(1);
+  });
+
+  it.each([
+    { label: "another repo", message: () => reply(["github"], REQUEST_A, { repo: "/other/repo" }) },
+    { label: "another tag", message: () => reply(["github"], REQUEST_A, { tagName: "v178" }) },
+    { label: "another request id", message: () => reply(["github"], REQUEST_B) }
+  ])("keeps the pending lookup when a reply differs in $label (TC-138)", ({ message }) => {
+    // Case: TC-138
+    // Given: one pending lookup
+    clickPushTag();
+
+    // When: a reply that does not match the full key arrives
+    receivePushTagRemotes(message());
+
+    // Then: no dialog opens
+    expect(openedDialogs()).toBe(0);
+
+    // When: the exact reply arrives afterwards
+    receivePushTagRemotes(reply(["github"]));
+
+    // Then: it still opens the dialog once
+    expect(showConfirmationDialog).toHaveBeenCalledTimes(1);
+    expect(openedDialogs()).toBe(1);
+  });
+
+  it.each([
+    { label: "a list", remotes: ["github", "origin"] },
+    { label: "an empty list", remotes: [] },
+    { label: "a failed lookup", remotes: null }
+  ])(
+    "discards a matching reply with $label while another dialog is open (TC-139)",
+    ({ remotes }) => {
+      // Case: TC-139
+      // Given: a pending lookup and another dialog on screen
+      clickPushTag();
+      vi.mocked(isDialogActive).mockReturnValue(true);
+
+      // When: the matching reply arrives
+      receivePushTagRemotes(reply(remotes));
+
+      // Then: nothing replaces the open dialog
+      expect(openedDialogs()).toBe(0);
+
+      // When: the other dialog closes and the same reply is delivered again
+      vi.mocked(isDialogActive).mockReturnValue(false);
+      receivePushTagRemotes(reply(remotes));
+
+      // Then: the key stayed consumed, so nothing opens and nothing more was sent
+      expect(openedDialogs()).toBe(0);
+      expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+    }
+  );
+
+  it("shows the lookup-failed error for a null list (TC-140)", () => {
+    // Case: TC-140
+    // Given: a pending lookup
+    clickPushTag();
+
+    // When: the host reports that the list could not be verified
+    receivePushTagRemotes(reply(null));
+
+    // Then: one error naming the failed lookup; no choice is offered and nothing is sent
+    expect(vi.mocked(showErrorDialog).mock.calls).toEqual([[ERROR_TITLE, LOOKUP_FAILED, null]]);
+    expect(openedDialogs()).toBe(1);
+    expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+  });
+
+  it("shows the no-remotes error for an empty list (TC-141)", () => {
+    // Case: TC-141
+    // Given: a pending lookup
+    clickPushTag();
+
+    // When: the host reports a successful lookup without any remote
+    receivePushTagRemotes(reply([]));
+
+    // Then: one error naming the missing remotes; no choice is offered and nothing is sent
+    expect(vi.mocked(showErrorDialog).mock.calls).toEqual([[ERROR_TITLE, NO_REMOTES, null]]);
+    expect(openedDialogs()).toBe(1);
+    expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+  });
+
+  it.each([{ remote: "github" }, { remote: "origin" }])(
+    "asks to confirm the tag together with the sole remote $remote (TC-142)",
+    ({ remote }) => {
+      // Case: TC-142
+      // Given: a pending lookup, with escaping made visible
+      vi.mocked(escapeHtml).mockImplementation((str: string) => `[escaped ${str}]`);
+      clickPushTag();
+
+      // When: the reply lists exactly one remote
+      receivePushTagRemotes(reply([remote]));
+
+      // Then: one confirmation names both, each escaped once, without a selector
+      expect(showConfirmationDialog).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(showConfirmationDialog).mock.calls[0]).toEqual([
+        `Push tag <b><i>[escaped v177]</i></b> to <b><i>[escaped ${remote}]</i></b>?`,
+        expect.any(Function),
+        null
+      ]);
+      expect(vi.mocked(escapeHtml).mock.calls).toEqual([["v177"], [remote]]);
+      expect(showFormDialog).toHaveBeenCalledTimes(0);
+      expect(showErrorDialog).toHaveBeenCalledTimes(0);
+
+      // And: nothing is pushed until the confirmation callback runs
+      expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+    }
+  );
+
+  it("offers several remotes behind an unselected placeholder (TC-143)", () => {
+    // Case: TC-143
+    // Given: a pending lookup, with escaping made visible
+    vi.mocked(escapeHtml).mockImplementation((str: string) => `[escaped ${str}]`);
+    clickPushTag();
+
+    // When: the reply lists three remotes
+    receivePushTagRemotes(reply(["Alpha", "origin", "zeta"]));
+
+    // Then: one form with the placeholder first and the raw names in the received order
+    expect(showFormDialog).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(showFormDialog).mock.calls[0]).toEqual([
+      "Select a remote for tag <b><i>[escaped v177]</i></b>:",
+      [
+        {
+          type: "select",
+          name: "",
+          options: [
+            { name: PLACEHOLDER, value: "" },
+            { name: "Alpha", value: "Alpha" },
+            { name: "origin", value: "origin" },
+            { name: "zeta", value: "zeta" }
+          ],
+          default: ""
+        }
+      ],
+      PUSH_ACTION,
+      expect.any(Function),
+      null,
+      expect.any(Function)
+    ]);
+    expect(vi.mocked(escapeHtml).mock.calls).toEqual([["v177"]]);
+    expect(showConfirmationDialog).toHaveBeenCalledTimes(0);
+
+    // When: the hook runs on the rendered elements
+    const { select, action, choose } = renderFormElements();
+
+    // Then: nothing is preselected and the action starts disabled
+    expect(select.value).toBe("");
+    expect(action.disabled).toBe(true);
+
+    // When: origin is selected, reported by either event
+    choose("origin", "input");
+    const enabledAfterInput = !action.disabled;
+    choose("", "input");
+    choose("origin", "change");
+
+    // Then: the action is enabled in both cases
+    expect(enabledAfterInput).toBe(true);
+    expect(action.disabled).toBe(false);
+    expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+  });
+
+  it("blocks the placeholder and a value outside the offered list (TC-144)", () => {
+    // Case: TC-144
+    // Given: the form for three remotes, rendered with one option that was never offered
+    clickPushTag();
+    receivePushTagRemotes(reply(["Alpha", "origin", "zeta"]));
+    const { select, action, choose } = renderFormElements(["other"]);
+
+    // When: a name is selected and the placeholder is restored, reported by input
+    choose("zeta", "input");
+    expect(action.disabled).toBe(false);
+    choose("", "input");
+
+    // Then: the action is disabled again
+    expect(action.disabled).toBe(true);
+
+    // When: the same reset is reported by change
+    choose("zeta", "change");
+    expect(action.disabled).toBe(false);
+    choose("", "change");
+
+    // Then: the action is disabled again
+    expect(action.disabled).toBe(true);
+
+    // When: the select holds a value outside the offered list
+    choose("other", "change");
+
+    // Then: the action stays disabled
+    expect(select.value).toBe("other");
+    expect(action.disabled).toBe(true);
+
+    // When: the submit callback runs with the placeholder and with the unknown value
+    submitForm("");
+    submitForm("other");
+
+    // Then: nothing is sent
+    expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+  });
+
+  it("sends the confirmed sole remote with the captured repository and tag (TC-145)", () => {
+    // Case: TC-145
+    // Given: the single-remote confirmation for v177 and github
+    clickPushTag();
+    receivePushTagRemotes(reply(["github"]));
+
+    // When: the user confirms
+    confirmSingleRemote();
+
+    // Then: exactly one push request with the four named fields
+    expect(vi.mocked(sendMessage).mock.calls.slice(1)).toStrictEqual([
+      [{ command: "pushTag", repo: REPO, tagName: "v177", selectedRemote: "github" }]
+    ]);
+    expect(recordRecentAction).toHaveBeenCalledTimes(0);
+  });
+
+  it.each([
+    { tagName: "v177", remotes: ["alpha", "zeta"], selected: "zeta" },
+    { tagName: 'v<foo>&"', remotes: ["a&b", "origin"], selected: "a&b" }
+  ])("sends the raw selected name $selected for tag $tagName (TC-145)", (variant) => {
+    // Case: TC-145
+    // Given: the form for several remotes, with escaping made visible
+    vi.mocked(escapeHtml).mockImplementation((str: string) => `[escaped ${str}]`);
+    clickPushTag(variant.tagName);
+    receivePushTagRemotes(reply(variant.remotes, REQUEST_A, { tagName: variant.tagName }));
+
+    // When: the user submits the selected name
+    submitForm(variant.selected);
+
+    // Then: exactly one push request carries the unescaped names
+    expect(vi.mocked(sendMessage).mock.calls.slice(1)).toStrictEqual([
+      [
+        {
+          command: "pushTag",
+          repo: REPO,
+          tagName: variant.tagName,
+          selectedRemote: variant.selected
+        }
+      ]
+    ]);
+    expect(recordRecentAction).toHaveBeenCalledTimes(0);
+  });
+
+  it("starts from a new lookup after a dismissed dialog (TC-146)", () => {
+    // Case: TC-146
+    // Given: a confirmation that is dismissed, so its callback never runs
+    clickPushTag();
+    receivePushTagRemotes(reply(["github"]));
+    expect(showConfirmationDialog).toHaveBeenCalledTimes(1);
+
+    // Then: dismissal sent nothing
+    expect(sentCommands()).toEqual(["getPushTagRemotes"]);
+
+    // When: Push Tag is chosen again and its reply arrives
+    clickPushTag();
+    receivePushTagRemotes(reply(["github"], REQUEST_B));
+
+    // Then: the retry is a lookup with a new id, never a push, and the dialog opens again
+    expect(vi.mocked(sendMessage).mock.calls).toEqual([
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_A }],
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_B }]
+    ]);
+    expect(showConfirmationDialog).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts from a new lookup after the pending attempt was abandoned (TC-146)", () => {
+    // Case: TC-146
+    // Given: a pending lookup that is cleared before its reply arrives
+    clickPushTag();
+    clearPendingPushTagLookup();
+
+    // When: the reply for the cleared key arrives
+    receivePushTagRemotes(reply(["github"]));
+
+    // Then: nothing opens
+    expect(openedDialogs()).toBe(0);
+
+    // When: Push Tag is chosen again and its reply arrives
+    clickPushTag();
+    receivePushTagRemotes(reply(["github"], REQUEST_B));
+
+    // Then: the retry is a lookup with a new id, never a push, and its reply opens the dialog
+    expect(vi.mocked(sendMessage).mock.calls).toEqual([
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_A }],
+      [{ command: "getPushTagRemotes", repo: REPO, tagName: "v177", requestId: REQUEST_B }]
+    ]);
+    expect(showConfirmationDialog).toHaveBeenCalledTimes(1);
+    expect(openedDialogs()).toBe(1);
+  });
 });
