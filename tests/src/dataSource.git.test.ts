@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("vscode", () => ({
+  l10n: { t: (message: string) => message },
   workspace: {
     getConfiguration: vi.fn(() => ({
       get: vi.fn()
@@ -1449,13 +1450,6 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
   let ds: DataSource;
 
   beforeEach(() => {
-    // Only the configuration written into each temporary repository applies, and only
-    // the local file transport is allowed.
-    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-    vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
-    vi.stubEnv("GIT_CONFIG_COUNT", "0");
-    vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
-    vi.stubEnv("GIT_TERMINAL_PROMPT", "0");
     ds = new DataSource();
   });
 
@@ -1472,6 +1466,14 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
     registered: string[],
     unregistered: string[] = []
   ): Promise<TagPushFixture> {
+    // A caller's Git environment can redirect even the initial config writes out of the fixture.
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith("GIT_")) vi.stubEnv(name, undefined);
+    }
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+    vi.stubEnv("GIT_TERMINAL_PROMPT", "0");
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-keizu-065-"));
     roots.push(root);
     const repo = path.join(root, "repo");
@@ -1749,10 +1751,13 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
       expect(pushes).toHaveLength(1);
       expect(pushes[0][1]).toEqual([
         "push",
+        "--porcelain",
         "--no-follow-tags",
         "--",
         "github",
-        `${tagObject}:refs/tags/v178`
+        `${tagObject}^{object}:refs/tags/v178`,
+        "^*/refs/tags/v178",
+        "^refs/remotes/refs/tags/v178/HEAD"
       ]);
       expect((pushes[0][2] as cp.SpawnOptions).cwd).toBe(fixture.repo);
     });
@@ -1923,6 +1928,23 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
   });
 
   // Case: TC-889
+  it("retains the diagnostic after a partial push to multiple URLs (TC-889)", async () => {
+    const fixture = await createTagPushFixture(["github"]);
+    git(fixture.repo, ["tag", "v178"]);
+    for (const url of [fixture.bares.github, path.join(fixture.root, "missing.git")]) {
+      git(fixture.repo, ["remote", "set-url", "--add", "--push", "github", url]);
+    }
+    const before = captureState(fixture);
+
+    const { status, oid } = await pushResolvedTag(fixture, "v178", "github");
+
+    expect(captureState(fixture)).toEqual(withBareRef(before, "github", "refs/tags/v178", oid));
+    expect(status).toContain("fatal:");
+    expect(status).toContain("missing.git");
+    expect(status).toContain("[new tag]");
+  });
+
+  // Case: TC-889
   it("reports a conflicting remote tag without forcing or retrying (TC-889)", async () => {
     // Given: github holds v178 at the first commit while the local tag moved to the second
     const fixture = await createTagPushFixture(["github"]);
@@ -1949,11 +1971,87 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
     expect(pushes).toHaveLength(1);
     expect(pushes[0][1]).toEqual([
       "push",
+      "--porcelain",
       "--no-follow-tags",
       "--",
       "github",
-      `${secondCommit}:refs/tags/v178`
+      `${secondCommit}^{object}:refs/tags/v178`,
+      "^*/refs/tags/v178",
+      "^refs/remotes/refs/tags/v178/HEAD"
     ]);
+  });
+
+  // Case: TC-890
+  it.each(["lightweight", "annotated"])(
+    "publishes the %s tag object even when its full ID names another branch (TC-890)",
+    async (kind) => {
+      const fixture = await createTagPushFixture(["github"]);
+      const args = kind === "annotated" ? ["-a", "-m", "release"] : [];
+      git(fixture.repo, ["tag", ...args, "v180"]);
+      const tagId = git(fixture.repo, ["show-ref", "--verify", "--hash", "refs/tags/v180"]);
+      const branchTip = commit(fixture, "other commit");
+      git(fixture.repo, ["branch", tagId, "HEAD"]);
+      const before = captureState(fixture);
+      expect(before.local[`refs/heads/${tagId}`]).toBe(branchTip);
+      expect(branchTip).not.toBe(tagId);
+
+      const { oid, status } = await pushResolvedTag(fixture, "v180", "github");
+
+      expect(oid).toBe(tagId);
+      expect(status).toBeNull();
+      expect(captureState(fixture)).toEqual(withBareRef(before, "github", "refs/tags/v180", tagId));
+    }
+  );
+
+  // Case: TC-892
+  it("accepts an unchanged tag at its exact destination (TC-892)", async () => {
+    const fixture = await createTagPushFixture(["github"]);
+    git(fixture.repo, ["tag", "release/日本語"]);
+    const first = await pushResolvedTag(fixture, "release/日本語", "github");
+    expect(first.status).toBeNull();
+    const before = captureState(fixture);
+    expect(before.bares.github["refs/tags/release/日本語"]).toBe(first.oid);
+
+    const retry = await pushResolvedTag(fixture, "release/日本語", "github");
+
+    expect(retry.status).toBeNull();
+    expect(captureState(fixture)).toEqual(before);
+  });
+
+  // Case: TC-892
+  it.each([
+    "refs/heads/refs/tags/v178",
+    "refs/tags/refs/tags/v178",
+    "refs/refs/tags/v178",
+    "refs/remotes/refs/tags/v178",
+    "refs/remotes/refs/tags/v178/HEAD"
+  ])("refuses the remote alias %s without updating any refs (TC-892)", async (alias) => {
+    const fixture = await createTagPushFixture(["origin"]);
+    trackMain(fixture, "origin");
+    git(fixture.bares.origin, ["update-ref", alias, "HEAD"]);
+    git(fixture.repo, ["branch", "v178"]);
+    commit(fixture, "release");
+    git(fixture.repo, ["tag", "v178"]);
+    const before = captureState(fixture);
+
+    const { status } = await pushResolvedTag(fixture, "v178", "origin");
+
+    expect(status).not.toBeNull();
+    expect(captureState(fixture)).toEqual(before);
+  });
+
+  // Case: TC-891
+  it("keeps fixture settings out of an inherited GIT_CONFIG file (TC-891)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-keizu-config-"));
+    roots.push(root);
+    const configFile = path.join(root, "config");
+    await fs.writeFile(configFile, "");
+    vi.stubEnv("GIT_CONFIG", configFile);
+
+    const fixture = await createTagPushFixture(["github"]);
+
+    expect(await fs.readFile(configFile, "utf8")).toBe("");
+    expect(git(fixture.repo, ["config", "--local", "user.name"])).toBe("Test User");
   });
 });
 

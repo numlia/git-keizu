@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 
 import { AvatarManager } from "./avatarManager";
 import { getConfig } from "./config";
-import { COMMIT_ORDER_FLAGS, DataSource, REFS_TAGS_PREFIX } from "./dataSource";
+import { COMMIT_ORDER_FLAGS, DataSource, REFS_TAGS_PREFIX, warnTagReadFailure } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
 import { historicalImageUri } from "./historicalImageFileSystem";
@@ -850,8 +850,8 @@ export class GitKeizuView {
             this.repoFileWatcher.mute();
             try {
               remotes = await this.dataSource.getTagPushRemotes(msg.repo);
-            } catch {
-              // A thrown read is reported like a failed one.
+            } catch (error) {
+              warnTagReadFailure("initial remote list", error);
             } finally {
               this.repoFileWatcher.unmute();
             }
@@ -1723,7 +1723,7 @@ export class GitKeizuView {
   // Tag commands answer every request, so they check the repository here instead of
   // relying on the handler's silent guard. Only an own key is a registered repository:
   // an inherited name such as `toString` is not.
-  private hasTagRepository(repo: unknown): repo is string {
+  private hasTagRepository(repo: unknown): boolean {
     return (
       typeof repo === "string" &&
       repo !== "" &&
@@ -1731,9 +1731,8 @@ export class GitKeizuView {
     );
   }
 
-  // The request arrives after the user confirmed a destination in the webview. It is
-  // untrusted and the repository may have changed while the dialog was open, so the tag and
-  // the remote list are read again here and nothing from an earlier lookup is reused.
+  // The tag may move while the dialog is open. Resolve it once after confirmation,
+  // then check the untrusted destination against the current list of remotes.
   private async resolvePushTag(msg: RequestPushTag): Promise<ResponsePushTag> {
     const echoedRepo = echoedString(msg.repo);
     const echoedTagName = echoedString(msg.tagName);
@@ -1757,15 +1756,15 @@ export class GitKeizuView {
       let oid: string | null = null;
       try {
         oid = await this.dataSource.getTagPushObjectId(repo, tagName);
-      } catch {
-        // A thrown read is reported like a failed one.
+      } catch (error) {
+        warnTagReadFailure("tag object", error);
       }
       if (oid === null) return stopped("invalidTarget");
       let remotes: string[] | null = null;
       try {
         remotes = await this.dataSource.getTagPushRemotes(repo);
-      } catch {
-        // A thrown read is reported like a failed one.
+      } catch (error) {
+        warnTagReadFailure("final remote list", error);
       }
       if (remotes === null) return stopped("lookupFailed");
       // The repository can be removed while the reads are awaited.
@@ -2014,7 +2013,7 @@ function echoedString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function isTagPushName(tagName: unknown): tagName is string {
+function isTagPushName(tagName: unknown): boolean {
   return (
     typeof tagName === "string" &&
     tagName !== "" &&
@@ -2022,7 +2021,7 @@ function isTagPushName(tagName: unknown): tagName is string {
   );
 }
 
-function isTagPushRemote(remote: unknown): remote is string {
+function isTagPushRemote(remote: unknown): boolean {
   return typeof remote === "string" && isSafeRemoteName(remote) && isSafeGitRefArgument(remote);
 }
 

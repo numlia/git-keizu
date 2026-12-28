@@ -7730,6 +7730,32 @@ describe("GitKeizuView Push Tag remote lookup and confirmed push routing (S51)",
     });
   });
 
+  // Cases: TC-460, TC-465, TC-466
+  it("distinguishes thrown reads in host warnings without logging the raw exception", async () => {
+    const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      getTagPushRemotesMock.mockRejectedValueOnce(
+        Object.assign(new Error("/private"), { code: "ENOENT" })
+      );
+      await send(lookupRequest());
+      getTagPushObjectIdMock.mockRejectedValueOnce(
+        Object.assign(new Error("/private"), { code: "untrusted" })
+      );
+      await send(pushRequest());
+      getTagPushRemotesMock.mockRejectedValueOnce("private");
+      await send(pushRequest());
+
+      expect(warning.mock.calls).toStrictEqual([
+        ["Git Keizu Push Tag: failed to read initial remote list (ENOENT)"],
+        ["Git Keizu Push Tag: failed to read tag object (Error)"],
+        ["Git Keizu Push Tag: failed to read final remote list (string)"]
+      ]);
+      expect(pushTagMock).not.toHaveBeenCalled();
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   describe("pushTag", () => {
     function stoppedReply(reason: "invalidTarget" | "lookupFailed", overrides = {}) {
       return { command: "pushTag", repo: TEST_REPO, tagName: "v177", reason, ...overrides };
@@ -7928,7 +7954,10 @@ describe("GitKeizuView Push Tag remote lookup and confirmed push routing (S51)",
 
     // Case: TC-468
     it.each([
-      { label: "another remote was added", remotes: ["github", "new", "origin"] },
+      {
+        label: "a remote sorting before the selection was added",
+        remotes: ["alpha", "github", "origin"]
+      },
       { label: "the other remote was removed", remotes: ["github"] }
     ])("still pushes to the selected remote after $label (TC-468)", async ({ remotes }) => {
       // Given: the lookup offered github and origin, and the list changed afterwards
@@ -7945,6 +7974,18 @@ describe("GitKeizuView Push Tag remote lookup and confirmed push routing (S51)",
         { command: "pushTag", repo: TEST_REPO, tagName: "v177", status: null }
       ]);
       expectWatcherReleased(2);
+    });
+
+    // Case: TC-468
+    it("preserves a leading ideographic space in the selected remote (TC-468)", async () => {
+      const selectedRemote = "\u3000github";
+      getTagPushRemotesMock.mockResolvedValue(["github", selectedRemote]);
+
+      await send(lookupRequest());
+      await send(pushRequest({ selectedRemote }));
+
+      expect(pushTagMock).toHaveBeenCalledTimes(1);
+      expect(pushTagMock).toHaveBeenCalledWith(TEST_REPO, "v177", selectedRemote, OID);
     });
 
     // Case: TC-469
