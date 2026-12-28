@@ -89,3 +89,20 @@ Confirm that, with the real dictionaries `l10n/web/web.l10n.en.json` / `l10n/web
 - Boundary: excluded(fallback for a missing key is already covered by S1 TC-002)
 - Type: excluded(no type branch)
 - Normal: TC-010, TC-011
+
+## S4: Interpolated Push Tag prompt and displaced result notice
+
+> Origin: Feature 065-01 (#177)
+> Added: 2026-12-28
+> Status: active
+> Supersedes: -
+> Signature: `t(key: string, ...args: (string | number)[]): string` (the implementation does not change)
+> Target Path: `web/i18n.ts:7-13` (`t`. The implementation does not change)
+> Test File: `tests/web/i18n.test.ts`
+
+Confirm that, with the real dictionaries `l10n/web/web.l10n.en.json` / `l10n/web/web.l10n.ja.json` set to `globalThis.webviewMessages`, the existing `t` renders the two Push Tag strings that carry several arguments. `t` substitutes its arguments as given and does not escape them: the caller escapes names only for dialog question HTML and passes plain text to the status notice. The shared test dictionary in `tests/web/setup.ts` carries the same entries. The bundle values themselves belong to `l10n/web/web.l10n.en.json-test.md` S13 and `l10n/web/web.l10n.ja.json-test.md` S14.
+
+| Case ID | Input / Precondition                                                                                                       | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                    | Notes                                         |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| TC-012  | Call `t("pushTag.confirm", "v177", "github")` with the real en dictionary and again with the real ja dictionary.           | Normal - interpolated confirmation prompt                                  | Matches with `toBe`: `Push tag v177 to github?` in English and `タグv177をgithubにプッシュしますか？` in Japanese. No `{0}` or `{1}` remains.                      | Tag first, remote second, in both locales.    |
+| TC-013  | Call `t("pushTag.result", "/repo", "v<foo>&\"", "a&b")` with the real en dictionary and again with the real ja dictionary. | Normal - interpolated displaced result notice                              | Matches with `toBe`: `/repo: tag v<foo>&" — a&b` in English and `/repoのタグv<foo>&"：a&b` in Japanese. The arguments appear unescaped and no placeholder remains. | The notice is assigned through `textContent`. |

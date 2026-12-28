@@ -207,3 +207,20 @@ Test file: `tests/web/main.refOverflow.test.ts`, describe `pull error after chec
 | S21     | TC-089  | keeps the pull error open after the forced load responses (TC-089) | pass (2026-09-29); RED before the fix |
 
 - RED and GREEN (2026-09-29): recorded with the main regression in `web/main-test/08-request-queue-01.md` S67. At the base `web/main.ts`, the case failed with `expected false to be true` on the dialog `active` class right after the forced commit load response.
+
+## S26: Push Tag lookup and result replies are delegated without a global hide
+
+> Origin: Feature 065-01 (#177)
+> Added: 2026-12-28
+> Status: active
+> Supersedes: -
+> Signature: `handleMessage(msg: ResponseMessage, gitKeizu: GitKeizuViewAPI): void` (`case "getPushTagRemotes"` / `case "pushTag"`) / `GitKeizuViewAPI.receivePushTagResult(msg: ResponsePushTag): void`
+> Target Path: `web/messageHandler.ts` (the two cases in the `handleMessage` switch and the `GitKeizuViewAPI` surface; to be updated to line ranges after implementation)
+> Test File: `tests/web/messageHandler.test.ts`
+
+The handler only routes the two Push Tag replies. A lookup reply goes straight to the menu module, which owns the pending key. A result reply goes to the view, which knows the displayed repository and the dialog state. The former unconditional `hideDialog()` for the tag completion is removed, because the dialog open at that moment may belong to an unrelated action. Whether to refresh, show an error dialog or use the status notice is decided by the view and belongs to `web/main-test/08-request-queue-01.md` S101. The branch `push` completion in S13 and S15 stays active and unchanged.
+
+| Case ID | Input / Precondition                                                                                                                                | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                              | Notes                                                                                            |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| TC-105  | Receive `{ command: "getPushTagRemotes", repo, tagName, requestId, remotes }` with a list, with `[]` and with `null`.                               | Normal - lookup reply delegated to the menu                                | `receivePushTagRemotes` of `web/refMenu` is called once with the same message for each variant. No view method is called and `hideDialog` is called 0 times.                                 | Matching and rendering are owned by `web/refMenu-test/03-context-menu-recent-actions-01.md` S28. |
+| TC-106  | Receive `pushTag` replies with `status: null`, `status: "rejected"`, `status: ""` and `reason: "invalidTarget"`, each while another dialog is open. | Normal - result reply delegated to the view                                | `gitKeizu.receivePushTagResult` is called once with the same message for each variant. `hideDialog` is called 0 times, and the handler itself calls neither `refresh` nor `showErrorDialog`. | The open dialog is never closed by a tag result.                                                 |
