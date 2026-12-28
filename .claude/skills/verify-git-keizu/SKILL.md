@@ -10,7 +10,7 @@ command palette, the status bar item or the Source Control title bar, then click
 type inside a webview. This skill reproduces that path. It starts a separate VS Code (its own
 profile, extensions folder and CDP port) that loads this checkout through
 `--extensionDevelopmentPath`, opens a freshly generated demo repository, and drives the window with
-Playwright over the Chrome DevTools Protocol. Your own VS Code and settings are never touched.
+Playwright over the Chrome DevTools Protocol. For a disposable HOME as well, follow the [isolated WSL procedure](wsl-ja.md).
 
 Read [`features/README.md`](features/README.md) before driving anything; it is the maintained map
 of user-visible features and how to prove each one.
@@ -21,7 +21,7 @@ All scripts live in `scripts/` next to this file. Paths below are relative to th
 
 ## Requirements and environment
 
-- Linux with a display (WSLg works: `DISPLAY=:0`). There is no headless mode; no Xvfb is installed.
+- Linux with a display. For Xvfb, a reusable tools cache and Japanese launch, follow [Isolated WSL runs](wsl-ja.md) **instead of** the default start below. Never push from the ordinary demo.
 - **Run `start.sh`, `keizu.mjs` and `stop.sh` outside the command sandbox.** Inside Claude Code's
   sandbox, Electron cannot connect to the X11/D-Bus sockets and VS Code fails to start. Running
   outside the sandbox needs the user's explicit approval; ask for it, do not route around it.
@@ -51,9 +51,10 @@ export KEIZU_VERIFY_RUN=<id>     # copy the last line start.sh prints
 
 Options: `--run-id ID` (default `<timestamp>-<pid>`), `--repo PATH` (open an existing repository
 instead of the demo; anything you do will change it), `--port N` (default: a free port),
-`--locale en` (default; other locales need a language pack and are untested), `--no-build`.
+`--locale en` (default; `--locale ja` requires manual staging as linked above), `--build-root PATH` (trusted alternate source checkout, not the demo; runs its build unless `--no-build`), `--no-build`.
 
-Choose a fresh ID for each run. Reusing one after cleanup also reuses its evidence folder.
+Use a fresh run ID starting with a letter, digit, underscore or hyphen, followed by those
+characters or dots. Japanese staging requires a new evidence folder.
 If you supply a port, choose an unused one: the readiness check connects to the listener on that port.
 
 start.sh is ready only when it prints `ready: run <id>, pid <pid>, CDP 127.0.0.1:<port>`. Behind that
@@ -114,7 +115,7 @@ native-looking menus). `node $V/keizu.mjs help` lists everything:
 
 | Command                                                                          | Use                                                                                                                            |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `open`                                                                           | Command palette (F1) → `Git Keizu: View Git Keizu`, then wait for `.commit` rows; prints the row count                         |
+| `open`                                                                           | F1 → localized Git Keizu view command, wait for .commit rows, print the count                                                  |
 | `palette TEXT`                                                                   | F1, type TEXT, run the first match                                                                                             |
 | `click SEL [--button right] [--modifiers Control] [--position X,Y]`              | Mouse click (`dblclick`, `hover` too)                                                                                          |
 | `fill SEL VALUE` / `type TEXT` / `press KEY`                                     | Text input and keys (`press` goes to the focused element: `Escape`, `Control+f`, `ArrowDown`)                                  |
@@ -160,8 +161,9 @@ What counts as proof:
   repository, not by the graph. For example, run `git -C <repo> branch --list` (path from
   `keizu.mjs info`) and save the output next to the screenshots, e.g.
   `git -C <repo> branch --list > .tmp/verify-git-keizu/evidence/<id>/branches-after.txt`.
-- No mocks. The demo repository is local and real, and Git runs for real. Fetch and push have no
-  reachable remote, so they can only show their error path.
+- No mocks. The demo repository is local and real, and Git runs for real. The ordinary demo has an
+  example HTTPS URL: do not send anything to it. Only [Push Tag](features/push-tag.md) uses
+  disposable local bare destinations.
 - Report the build you verified: `buildHead`, plus `buildDirty` when it was taken from uncommitted
   `src/` or `web/` edits.
 
@@ -178,8 +180,9 @@ attempts too.
 
 From an interactive terminal, `rm` can ask for confirmation to remove read-only demo Git objects.
 
-The cache under `.tmp/verify-git-keizu/cache/` is kept for the next run. Delete it by hand only to
-reclaim disk space.
+The cache under `.tmp/verify-git-keizu/cache/` is checkout-local by default and shared across
+checkouts only when `KEIZU_VERIFY_CACHE` points at a common directory. stop.sh retains it either
+way. Delete it by hand only to reclaim disk space.
 
 ## Pitfalls
 
