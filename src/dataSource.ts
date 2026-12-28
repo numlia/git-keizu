@@ -175,6 +175,7 @@ const INVALID_REF_NAME_MESSAGE = "Invalid ref name.";
 const INVALID_REMOTE_NAME_MESSAGE = "Invalid remote name.";
 const GIT_QUERY_FAILED_MESSAGE = "Git command failed.";
 const REFS_HEADS_PREFIX = "refs/heads/";
+const REFS_TAGS_PREFIX = "refs/tags/";
 const OPTION_ARG_PREFIX = "-";
 const PUSH_REFSPEC_SEPARATOR = ":";
 
@@ -1063,6 +1064,49 @@ export class DataSource {
 
   public pushTag(repo: string, tagName: string) {
     return this.runGitCommandSpawn(["push", "origin", tagName], repo);
+  }
+
+  /**
+   * Registered remote names offered as tag push destinations, or `null` when the
+   * list cannot be verified. Unlike the branch lookup, names are never trimmed or
+   * filtered: one unusable line rejects the whole list, so a registration cannot
+   * be hidden or merged with another one.
+   */
+  public async getTagPushRemotes(repo: string): Promise<string[] | null> {
+    if (typeof repo !== "string" || repo === "") return null;
+    const result = await this.spawnGitProcess(["remote"], repo, undefined, false);
+    if (!successfulGitRead(result)) return null;
+    if (result.stdoutBytes.length === 0) return [];
+    let output: string;
+    try {
+      output = strictUtf8.decode(result.stdoutBytes);
+    } catch {
+      return null;
+    }
+    if (!output.endsWith("\n")) return null;
+    const names = output.slice(0, -1).split("\n");
+    if (
+      new Set(names).size !== names.length ||
+      !names.every((name) => isSafeRemoteName(name) && isSafeGitRefArgument(name))
+    ) {
+      return null;
+    }
+    return names.sort();
+  }
+
+  /**
+   * Object ID the exact tag ref points at, or `null` when it cannot be read.
+   * An annotated tag yields the tag object itself, not the commit it peels to.
+   */
+  public async getTagPushObjectId(repo: string, tagName: string): Promise<string | null> {
+    if (typeof repo !== "string" || repo === "") return null;
+    if (typeof tagName !== "string" || tagName === "") return null;
+    const tagRef = `${REFS_TAGS_PREFIX}${tagName}`;
+    if (!isSafeGitRefArgument(tagRef)) return null;
+    const objectId = successfulGitLine(
+      await this.spawnGitProcess(["show-ref", "--verify", "--hash", tagRef], repo)
+    );
+    return objectId !== null && FULL_OBJECT_ID.test(objectId) ? objectId : null;
   }
 
   public createBranch(repo: string, branchName: string, commitHash: string) {
