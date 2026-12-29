@@ -1,12 +1,15 @@
+import type { RequestGetPushTagRemotes, ResponseGetPushTagRemotes } from "../src/types";
 import { recordRecentAction } from "./contextMenu";
 import {
+  isDialogActive,
   showCheckboxDialog,
   showConfirmationDialog,
+  showErrorDialog,
   showFormDialog,
   showRefInputDialog,
   showSelectDialog
 } from "./dialogs";
-import { t } from "./i18n";
+import { hasMessage, t } from "./i18n";
 import { buildMergeMenuItem } from "./mergeDialog";
 import { type BranchPathMode, PathHighlightMode } from "./pathHighlight";
 import { ELLIPSIS, escapeHtml, sendMessage, svgIcons } from "./utils";
@@ -53,6 +56,115 @@ export function showPushRemoteDialog(
       });
     },
     null
+  );
+}
+
+// Only the latest Push Tag lookup may open a dialog; a reply is matched against this key.
+let pendingPushTagLookup: RequestGetPushTagRemotes | null = null;
+
+function requestPushTagRemotes(repo: string, tagName: string): void {
+  pendingPushTagLookup = {
+    command: "getPushTagRemotes",
+    repo: repo,
+    tagName: tagName,
+    requestId: crypto.randomUUID()
+  };
+  sendMessage(pendingPushTagLookup);
+}
+
+export function clearPendingPushTagLookup(): void {
+  pendingPushTagLookup = null;
+}
+
+export function receivePushTagRemotes(msg: ResponseGetPushTagRemotes): void {
+  const pending = pendingPushTagLookup;
+  if (
+    pending === null ||
+    msg.requestId !== pending.requestId ||
+    msg.repo !== pending.repo ||
+    msg.tagName !== pending.tagName
+  ) {
+    return;
+  }
+  pendingPushTagLookup = null;
+  // Another dialog is open, so this attempt ends without replacing it.
+  if (isDialogActive()) return;
+  const { repo, tagName } = pending;
+  if (msg.remotes === null) {
+    showErrorDialog(t("error.pushTag"), t("pushTag.lookupFailed"), null);
+  } else if (msg.remotes.length === 0) {
+    showErrorDialog(t("error.pushTag"), t("error.pushNoRemotes"), null);
+  } else if (msg.remotes.length === 1) {
+    showPushTagConfirmationDialog(repo, tagName, msg.remotes[0]);
+  } else {
+    showPushTagRemoteDialog(repo, tagName, msg.remotes);
+  }
+}
+
+function showPushTagPromptError(): void {
+  showErrorDialog(
+    t("Push Tag"),
+    t("Cannot display the tag and destination. Nothing was pushed."),
+    null
+  );
+}
+
+function showPushTagConfirmationDialog(repo: string, tagName: string, remote: string): void {
+  if (!hasMessage("pushTag.confirm", "{0}", "{1}")) return showPushTagPromptError();
+  showConfirmationDialog(
+    t(
+      "pushTag.confirm",
+      `<b><i>${escapeHtml(tagName)}</i></b>`,
+      `<b><i>${escapeHtml(remote)}</i></b>`
+    ),
+    () => {
+      sendMessage({ command: "pushTag", repo: repo, tagName: tagName, selectedRemote: remote });
+    },
+    null
+  );
+}
+
+// No remote is preselected: the action stays disabled until the user picks one of the
+// offered names, and the placeholder disables it again.
+function showPushTagRemoteDialog(repo: string, tagName: string, remotes: string[]): void {
+  if (!hasMessage("pushTag.choose", "{0}")) return showPushTagPromptError();
+  const isOffered = (value: string) => value !== "" && remotes.includes(value);
+  showFormDialog(
+    t("pushTag.choose", `<b><i>${escapeHtml(tagName)}</i></b>`),
+    [
+      {
+        type: "select",
+        name: "",
+        options: [
+          { name: t("pushTag.placeholder"), value: "" },
+          ...remotes.map((remote) => ({ name: remote, value: remote }))
+        ],
+        default: ""
+      }
+    ],
+    t("push.selectRemoteAction"),
+    (values) => {
+      const selectedRemote = values[0];
+      if (!isOffered(selectedRemote)) return;
+      sendMessage({
+        command: "pushTag",
+        repo: repo,
+        tagName: tagName,
+        selectedRemote: selectedRemote
+      });
+    },
+    null,
+    (dialogEl) => {
+      const select = dialogEl.querySelector<HTMLSelectElement>("#dialogInput0");
+      const action = dialogEl.querySelector<HTMLButtonElement>("#dialogAction");
+      if (select === null || action === null) return;
+      const syncAction = () => {
+        action.disabled = !isOffered(select.value);
+      };
+      syncAction();
+      select.addEventListener("input", syncAction);
+      select.addEventListener("change", syncAction);
+    }
   );
 }
 
@@ -221,15 +333,7 @@ export function buildRefContextMenuItems(
       },
       {
         title: `${t("Push Tag")}${ELLIPSIS}`,
-        onClick: () => {
-          showConfirmationDialog(
-            t("Are you sure you want to push the tag {0}?", `<b><i>${escapeHtml(refName)}</i></b>`),
-            () => {
-              sendMessage({ command: "pushTag", repo: repo, tagName: refName });
-            },
-            null
-          );
-        }
+        onClick: () => requestPushTagRemotes(repo, refName)
       }
     ];
     copyType = "Tag Name";

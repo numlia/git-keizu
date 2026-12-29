@@ -6,12 +6,12 @@ import * as vscode from "vscode";
 
 import { AvatarManager } from "./avatarManager";
 import { getConfig } from "./config";
-import { COMMIT_ORDER_FLAGS, DataSource } from "./dataSource";
+import { COMMIT_ORDER_FLAGS, DataSource, REFS_TAGS_PREFIX, warnTagReadFailure } from "./dataSource";
 import { encodeDiffDocUri, encodeEmptyDiffDocUri } from "./diffDocProvider";
 import { ExtensionState } from "./extensionState";
 import { historicalImageUri } from "./historicalImageFileSystem";
 import { getLocale, loadWebviewMessages, t as hostT } from "./i18n";
-import { isSafeRemoteName } from "./refValidation";
+import { isSafeGitRefArgument, isSafeRemoteName } from "./refValidation";
 import { RepoFileWatcher } from "./repoFileWatcher";
 import { RepoManager } from "./repoManager";
 import type { SavedDiffFileSystem } from "./savedDiffFileSystem";
@@ -36,11 +36,13 @@ import {
   RequestMessage,
   type RequestNextHistorySearch,
   type RequestPush,
+  type RequestPushTag,
   type RequestStartHistorySearch,
   type RequestVerifyHistorySearch,
   type ResponseCheckoutBranch,
   ResponseMessage,
   type ResponsePush,
+  type ResponsePushTag,
   sameEntryKey,
   type SearchOwner,
   UNCOMMITTED_CHANGES_HASH,
@@ -840,6 +842,33 @@ export class GitKeizuView {
 
     this.panel.webview.onDidReceiveMessage(
       async (msg: RequestMessage) => {
+        if (msg.command === "getPushTagRemotes") {
+          // The webview waits for this reply, so an unavailable target is answered with
+          // `remotes: null` instead of being dropped by the guards below.
+          let remotes: string[] | null = null;
+          if (this.dataSource !== null && this.hasTagRepository(msg.repo)) {
+            this.repoFileWatcher.mute();
+            try {
+              remotes = await this.dataSource.getTagPushRemotes(msg.repo);
+            } catch (error) {
+              warnTagReadFailure("initial remote list", error);
+            } finally {
+              this.repoFileWatcher.unmute();
+            }
+          }
+          this.sendMessage({
+            command: "getPushTagRemotes",
+            repo: echoedString(msg.repo),
+            tagName: echoedString(msg.tagName),
+            requestId: echoedString(msg.requestId),
+            remotes
+          });
+          return;
+        }
+        if (msg.command === "pushTag") {
+          this.sendMessage(await this.resolvePushTag(msg));
+          return;
+        }
         if (this.dataSource === null) return;
         switch (msg.command) {
           case "fileHistoryViewReady":
@@ -1110,12 +1139,6 @@ export class GitKeizuView {
               break;
             case "push":
               this.sendMessage(await this.resolvePush(msg));
-              break;
-            case "pushTag":
-              this.sendMessage({
-                command: "pushTag",
-                status: await this.dataSource.pushTag(msg.repo, msg.tagName)
-              });
               break;
             case "renameBranch":
               this.sendMessage({
@@ -1697,6 +1720,69 @@ export class GitKeizuView {
     );
   }
 
+  // Tag commands answer every request, so they check the repository here instead of
+  // relying on the handler's silent guard. Only an own key is a registered repository:
+  // an inherited name such as `toString` is not.
+  private hasTagRepository(repo: unknown): boolean {
+    return (
+      typeof repo === "string" &&
+      repo !== "" &&
+      Object.prototype.hasOwnProperty.call(this.repoManager.getRepos(), repo)
+    );
+  }
+
+  // The tag may move while the dialog is open. Resolve it once after confirmation,
+  // then check the untrusted destination against the current list of remotes.
+  private async resolvePushTag(msg: RequestPushTag): Promise<ResponsePushTag> {
+    const echoedRepo = echoedString(msg.repo);
+    const echoedTagName = echoedString(msg.tagName);
+    const stopped = (reason: "invalidTarget" | "lookupFailed"): ResponsePushTag => ({
+      command: "pushTag",
+      repo: echoedRepo,
+      tagName: echoedTagName,
+      reason
+    });
+    const { repo, tagName, selectedRemote } = msg;
+    if (
+      this.dataSource === null ||
+      !this.hasTagRepository(repo) ||
+      !isTagPushName(tagName) ||
+      !isTagPushRemote(selectedRemote)
+    ) {
+      return stopped("invalidTarget");
+    }
+    this.repoFileWatcher.mute();
+    try {
+      let oid: string | null = null;
+      try {
+        oid = await this.dataSource.getTagPushObjectId(repo, tagName);
+      } catch (error) {
+        warnTagReadFailure("tag object", error);
+      }
+      if (oid === null) return stopped("invalidTarget");
+      let remotes: string[] | null = null;
+      try {
+        remotes = await this.dataSource.getTagPushRemotes(repo);
+      } catch (error) {
+        warnTagReadFailure("final remote list", error);
+      }
+      if (remotes === null) return stopped("lookupFailed");
+      // The repository can be removed while the reads are awaited.
+      if (!remotes.includes(selectedRemote) || !this.hasTagRepository(repo)) {
+        return stopped("invalidTarget");
+      }
+      let status: GitCommandStatus;
+      try {
+        status = await this.dataSource.pushTag(repo, tagName, selectedRemote, oid);
+      } catch (error) {
+        status = error instanceof Error ? error.message : String(error);
+      }
+      return { command: "pushTag", repo: echoedRepo, tagName: echoedTagName, status };
+    } finally {
+      this.repoFileWatcher.unmute();
+    }
+  }
+
   private async deleteRemoteBranches(
     repo: string,
     branchName: string,
@@ -1920,6 +2006,23 @@ function buildRemoteSelectionResponse(
     remotes,
     defaultRemote: remotes.includes(DEFAULT_PUSH_REMOTE) ? DEFAULT_PUSH_REMOTE : firstRemote
   };
+}
+
+// A request field is untrusted at runtime, while the reply contract carries strings only.
+function echoedString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function isTagPushName(tagName: unknown): boolean {
+  return (
+    typeof tagName === "string" &&
+    tagName !== "" &&
+    isSafeGitRefArgument(`${REFS_TAGS_PREFIX}${tagName}`)
+  );
+}
+
+function isTagPushRemote(remote: unknown): boolean {
+  return typeof remote === "string" && isSafeRemoteName(remote) && isSafeGitRefArgument(remote);
 }
 
 function completedPush(repo: string, operationId: string, status: GitCommandStatus): ResponsePush {

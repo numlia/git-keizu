@@ -2,19 +2,19 @@
 
 > Source: `src/gitGraphView.ts`
 > Storage Mode: sharded
-> Generated: 2026-12-13T06:44:27Z
+> Generated: 2026-12-28T11:17:38Z
 > Language: TypeScript
 > Test Framework: Vitest
 > Total Shards: 11
-> Total Sections: 43
-> Total Cases: 218
+> Total Sections: 44
+> Total Cases: 233
 
 ## Shards
 
 | Shard File                           | Responsibility              | Sections | Cases | Last Updated |
 | ------------------------------------ | --------------------------- | -------- | ----- | ------------ |
 | 01-message-routing-01.md             | message-routing             | 9        | 27    | 2026-05-17   |
-| 01-message-routing-02.md             | message-routing             | 2        | 17    | 2026-12-13   |
+| 01-message-routing-02.md             | message-routing             | 3        | 32    | 2026-12-28   |
 | 01-message-routing-03.md             | message-routing             | 5        | 36    | 2026-11-23   |
 | 02-state-lifecycle-01.md             | state-lifecycle             | 12       | 47    | 2026-09-12   |
 | 02-state-lifecycle-02.md             | state-lifecycle             | 1        | 1     | 2026-09-12   |
@@ -60,6 +60,7 @@
 | Feature 062-01 (PR #114 follow-up)                                             | 03-worktree-actions-01.md                           |
 | Feature 063-01 (worktree file history)                                         | 06-file-history-01.md                               |
 | Feature 064-02 (historical image preview)                                      | 01-message-routing-02.md                            |
+| Feature 065-01 (#177)                                                          | 01-message-routing-02.md                            |
 | test-plan (既存コード網羅)                                                     | 01-message-routing-01.md                            |
 | フェーズ2 修正 M5 (message-handler-try-finally-unmute)                         | 02-state-lifecycle-01.md                            |
 | フェーズ3 修正 L8 (avatar-storage-init-await)                                  | 02-state-lifecycle-01.md                            |

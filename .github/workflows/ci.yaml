@@ -49,3 +49,14 @@ jobs:
 
       - name: Run tests
         run: pnpm run test:ci
+
+  ci-required:
+    name: ci-required
+    needs: lint
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful lint job
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+        run: test "$LINT_RESULT" = success

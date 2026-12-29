@@ -269,6 +269,8 @@ vi.mock("../../web/branchLabels", () => ({
 vi.mock("../../web/refMenu", () => ({
   buildRefContextMenuItems: vi.fn(() => []),
   checkoutBranchAction: vi.fn(),
+  clearPendingPushTagLookup: vi.fn(),
+  receivePushTagRemotes: vi.fn(),
   showCreateWorktreeDialog: vi.fn(),
   showDeleteBranchDialog: vi.fn()
 }));
@@ -11632,5 +11634,123 @@ describe("path highlight selection across view changes (S68)", () => {
     // Then: the bar is inactive and the graph never received a highlight
     expect(barElem().classList.contains(CLASS_ACTIVE)).toBe(false);
     expect(pathCalls().every((call) => call === null)).toBe(true);
+  });
+});
+
+// S101: Push Tag lookup lifecycle, refresh interplay and result handling in the view
+// @see docs/testing/perspectives/web/main-test/08-request-queue-01.md
+describe("Push Tag result handling and pending lookup disposal in the view (S101)", () => {
+  const OTHER_REPO = "/test/other-repo";
+  const LISTENER_CLEANUP_KEY = "__gitKeizuMessageCleanup";
+  const PUSH_TAG_ERROR_TITLE = "Unable to Push Tag";
+  // vi.resetModules() gives web/main fresh mock instances, so they are read after the import.
+  let liveVscode: typeof vscode;
+  let liveDialogs: typeof import("../../web/dialogs");
+  let liveRefMenu: typeof import("../../web/refMenu");
+  let statusNotice: HTMLElement;
+  /** The notice as the initial load left it, taken right before the action under test. */
+  let noticeBefore: { text: string | null; className: string };
+
+  beforeEach(async () => {
+    vi.resetModules();
+    dropdownCallCount = 0;
+    setupTestDOM();
+    setupViewState();
+    statusNotice = document.createElement("div");
+    statusNotice.id = "statusNotice";
+    statusNotice.className = "visuallyHidden";
+    document.body.appendChild(statusNotice);
+
+    liveVscode = (await import("../../web/utils")).vscode;
+    vi.mocked(liveVscode.getState).mockReturnValueOnce(null);
+    liveDialogs = await import("../../web/dialogs");
+    liveRefMenu = await import("../../web/refMenu");
+    await import("../../web/main");
+    loadTestCommits();
+    vi.clearAllMocks();
+    vi.mocked(liveDialogs.isDialogActive).mockReturnValue(false);
+    noticeBefore = { text: statusNotice.textContent, className: statusNotice.className };
+  });
+
+  function expectStatusNoticeUnchanged(): void {
+    expect({ text: statusNotice.textContent, className: statusNotice.className }).toEqual(
+      noticeBefore
+    );
+  }
+
+  function expectNothingShown(): void {
+    expect(liveDialogs.showErrorDialog).toHaveBeenCalledTimes(0);
+    expect(liveDialogs.hideDialog).toHaveBeenCalledTimes(0);
+    expectStatusNoticeUnchanged();
+  }
+
+  // Case: TC-873
+  it("clears the pending lookup on disposal, after which a reply does nothing (TC-873)", () => {
+    // Given: a view that has not cleared any lookup since it was built
+    expect(liveRefMenu.clearPendingPushTagLookup).toHaveBeenCalledTimes(0);
+
+    // When: the view is disposed through the cleanup hook the webview installs
+    const cleanup = (window as unknown as Record<string, () => void>)[LISTENER_CLEANUP_KEY];
+    cleanup();
+
+    // Then: the pending lookup is cleared once
+    expect(liveRefMenu.clearPendingPushTagLookup).toHaveBeenCalledTimes(1);
+
+    // When: a lookup reply arrives afterwards
+    dispatchMessage({
+      command: "getPushTagRemotes",
+      repo: TEST_REPO,
+      tagName: "v177",
+      requestId: "0c4f3f52-7a51-4f0e-9a43-2f1d6c0b8e11",
+      remotes: ["github"]
+    });
+
+    // Then: it reaches no dialog and posts no request
+    expect(liveRefMenu.receivePushTagRemotes).toHaveBeenCalledTimes(0);
+    expect(liveDialogs.showConfirmationDialog).toHaveBeenCalledTimes(0);
+    expect(liveDialogs.showFormDialog).toHaveBeenCalledTimes(0);
+    expect(liveVscode.postMessage).toHaveBeenCalledTimes(0);
+    expectNothingShown();
+  });
+
+  // Case: TC-877
+  it("takes no UI action on success for a repository that is not displayed (TC-877)", () => {
+    // When: a successful result arrives for another repository
+    dispatchMessage({ command: "pushTag", repo: OTHER_REPO, tagName: "v177", status: null });
+
+    // Then: no refresh starts, no dialog opens or closes and the status notice is unchanged
+    expect(liveVscode.postMessage).toHaveBeenCalledTimes(0);
+    expectNothingShown();
+  });
+
+  // Case: TC-878
+  it.each([
+    {
+      label: "an invalid target",
+      outcome: { reason: "invalidTarget" },
+      detail: "The tag or selected remote is invalid or no longer available."
+    },
+    {
+      label: "a failed recheck",
+      outcome: { reason: "lookupFailed" },
+      detail: "Unable to verify the list of remotes."
+    },
+    { label: "a rejection", outcome: { status: "rejected" }, detail: "rejected" },
+    { label: "an empty failure output", outcome: { status: "" }, detail: null }
+  ])("shows $label in the error dialog for the displayed repository (TC-878)", (variant) => {
+    // Given: no dialog is open
+
+    // When: the failure arrives for the displayed repository
+    dispatchMessage({ command: "pushTag", repo: TEST_REPO, tagName: "v177", ...variant.outcome });
+
+    // Then: one error dialog with the title and that detail; an empty status shows the title alone
+    expect(vi.mocked(liveDialogs.showErrorDialog).mock.calls).toEqual([
+      [PUSH_TAG_ERROR_TITLE, variant.detail, null]
+    ]);
+
+    // And: nothing is refreshed, hidden or announced
+    expect(liveVscode.postMessage).toHaveBeenCalledTimes(0);
+    expect(liveDialogs.hideDialog).toHaveBeenCalledTimes(0);
+    expectStatusNoticeUnchanged();
   });
 });
