@@ -6,8 +6,10 @@ run_id="${KEIZU_VERIFY_RUN:?Set KEIZU_VERIFY_RUN}"
 [[ "${run_id}" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]] || exit 64
 run="${RUNS_DIR}/${run_id}"
 repo="${run}/demo/trailmap"
-if [[ ! -f "${run}/instance.json" ]] ||
-  ! jq -e --arg repo "${repo}" '.repo == $repo and .locale == "ja"' "${run}/instance.json" >/dev/null; then
+if [[ ! -f "${run}/instance.json" ]] || ! node -e '
+  const { repo, locale } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  if (repo !== process.argv[2] || locale !== "ja") process.exit(1);
+' "${run}/instance.json" "${repo}"; then
   echo "Requires this run's Japanese demo" >&2
   exit 1
 fi
@@ -16,6 +18,11 @@ if [[ "${GIT_ALLOW_PROTOCOL:-}" != file || "${GIT_CONFIG_GLOBAL:-}" != /dev/null
   echo 'Use the isolated Git environment from SKILL.md' >&2
   exit 1
 fi
+# Command substitution would discard trailing newlines in a path or an empty final URL.
+matches_lines() {
+  cmp -s - <(printf '%s\n' "$@")
+}
+
 names="$(git -C "${repo}" remote)"
 case "${names}" in
   origin|$'backup\norigin') ;;
@@ -23,9 +30,10 @@ case "${names}" in
 esac
 for name in ${names}; do
   target="${run}/${name}.git"
-  urls="$(git -C "${repo}" remote get-url --push --all "${name}")"
-  if [[ "${urls}" != "${target}" || "$(realpath -e "${target}")" != "${target}" ||
-        "$(git -C "${target}" rev-parse --is-bare-repository)" != true ]]; then
+  # Git can discover a different repository or store its refs in a separate common directory.
+  if ! git -C "${repo}" remote get-url --push --all "${name}" | matches_lines "${target}" ||
+    ! git -C "${target}" rev-parse --absolute-git-dir --path-format=absolute --git-common-dir --is-bare-repository |
+      matches_lines "${target}" "${target}" true; then
     echo "Unsafe push target for ${name}; do not push" >&2
     exit 1
   fi
