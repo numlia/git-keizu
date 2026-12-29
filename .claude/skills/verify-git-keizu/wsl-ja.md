@@ -25,10 +25,12 @@ Require `MS-CEINTL`, `vscode-language-pack-ja`, `ja` and a compatible engine. Ve
 
 From the project root, build the intended checkout first (`pnpm run compile` if needed). Use the **real** Linux Node bin directory, not a version-manager shim that may read or modify settings under another HOME: replace `/absolute/path/to/node/bin` with it. Keep the virtual display alive until cleanup. Use the default checkout-local state root.
 
+Set `HISTFILE` on the launch command because interactive Bash opens the history file before you change `HOME`. This keeps the child from reading or writing your normal shell history.
+
 ```bash
 unset KEIZU_VERIFY_HOME
 export KEIZU_VERIFY_RUN="ja-$(date +%Y%m%d-%H%M%S)-$$"
-PATH="/absolute/path/to/node/bin:/usr/bin:/bin" xvfb-run -a -s '-screen 0 1600x1000x24' bash --noprofile --norc -i
+HISTFILE=/dev/null PATH="/absolute/path/to/node/bin:/usr/bin:/bin" xvfb-run -a -s '-screen 0 1600x1000x24' bash --noprofile --norc -i
 ```
 
 In that child shell only, isolate VS Code's shared storage as well as Git and the X11 display. Do not continue on an error or reuse an ID.
