@@ -32,7 +32,10 @@ else
     curl -fsSL --retry 3 -o "$stage/archive.tar.gz" \
       "https://update.code.visualstudio.com/${VSCODE_VERSION}/linux-x64/stable"
     mkdir "$stage/build"
-    tar -xzf "$stage/archive.tar.gz" -C "$stage/build"
+    if ! tar -xzf "$stage/archive.tar.gz" -C "$stage/build"; then
+      echo 'Failed to extract the VS Code archive' >&2
+      exit 1
+    fi
     if ! vscode_layout_ready "$stage/build"; then
       echo 'Incomplete VS Code archive' >&2
       exit 1
