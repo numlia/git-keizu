@@ -4,7 +4,7 @@ Use the [skill's permission rules](SKILL.md#requirements-and-environment). These
 
 ## Tools across worktrees
 
-Use the existing project dependencies. On Ubuntu check `command -v Xvfb xvfb-run xauth xkbcomp mcookie jq ss unzip rg` and `fc-list :lang=ja family` (Noto CJK JP). If missing, have the owner install the missing packages (notably `xvfb`, `xauth`, `fonts-noto-cjk`); check the Linux binary with `ldd` for missing runtime libraries. Only cache tools, not `KEIZU_VERIFY_HOME` or profiles.
+Use the existing project dependencies. On Ubuntu check `command -v Xvfb xvfb-run xauth xkbcomp mcookie jq ss unzip rg flock` and `fc-list :lang=ja family` (Noto CJK JP). If missing, have the owner install the missing packages (notably `xvfb`, `xauth`, `fonts-noto-cjk`); check the Linux binary with `ldd` for missing runtime libraries. Only cache tools, not `KEIZU_VERIFY_HOME` or profiles. A healthy cached tool is reused as-is; if setup reports an incomplete cache, inspect it or use a fresh cache instead of repairing it in place.
 
 ```bash
 export V=.claude/skills/verify-git-keizu/scripts
@@ -35,17 +35,18 @@ In that child shell only, isolate VS Code's shared storage as well as Git and th
 
 ```bash
 umask 077
+unset VSCODE_IPC_HOOK_CLI WAYLAND_DISPLAY "${!GIT_@}"
+ROOT="$(git rev-parse --show-toplevel)"
 K=$V/keizu.mjs
-D="$PWD/.tmp/verify-git-keizu/runs/$KEIZU_VERIFY_RUN"
-E="$PWD/.tmp/verify-git-keizu/evidence/$KEIZU_VERIFY_RUN"
+D="$ROOT/.tmp/verify-git-keizu/runs/$KEIZU_VERIFY_RUN"
+E="$ROOT/.tmp/verify-git-keizu/evidence/$KEIZU_VERIFY_RUN"
 R="$D/demo/trailmap"
 CODE="$KEIZU_VERIFY_CACHE/vscode-1.149.0/VSCode-linux-x64"
-unset VSCODE_IPC_HOOK_CLI WAYLAND_DISPLAY "${!GIT_@}"
 export HOME="$D/home" GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HOME="$HOME/.local/share"
 ```
 
-For **English**, skip staging and run `bash "$V/start.sh" --run-id "$KEIZU_VERIFY_RUN" --no-build`, then `node "$K" doctor` and `node "$K" open`. Do not push. For **Japanese**, install only in this fresh directory. Confirm the WSL prompt interactively for this Linux copy. A first window without a folder populates `languagepacks.json`; the CLI install alone may not. Never signal a process unless its PID still owns the staged profile.
+For **English**, skip staging, run `bash "$V/start.sh" --run-id "$KEIZU_VERIFY_RUN" --no-build` once and go directly to [Check and close](#check-and-close). Do not push. For **Japanese**, install only in this fresh directory. Confirm the WSL prompt interactively for this Linux copy. A first window without a folder populates `languagepacks.json`; the CLI install alone may not. Never signal a process unless its PID still owns the staged profile.
 
 ```bash
 mkdir -p "$(dirname "$D")"
@@ -77,9 +78,17 @@ node "$K" shot workbench
 node "$K" open
 node "$K" aria toolbar --selector '#controls'
 node "$K" shot graph
-jq '.ja.extensions' "$D/profile/languagepacks.json" > "$E/pack.json"
+(
+  locale="$(jq -er '.locale' "$D/instance.json")" || exit 1
+  if [[ "$locale" == ja ]]; then
+    pack="$(jq -e '.ja.extensions | select(any(.[]; (.extensionIdentifier.id | ascii_downcase) == "ms-ceintl.vscode-language-pack-ja"))' "$D/profile/languagepacks.json")" &&
+      printf '%s\n' "$pack" > "$E/pack.json"
+  fi
+)
 ```
 
-For Japanese, require `ファイル`, `編集` in the workbench and `ブランチ`, `リモートブランチを表示` in the graph. Inspect both PNGs for missing glyphs. `--locale` or `lang` alone cannot prove translated strings. The demo's `Uncommitted Changes (2)` row remains English on the checked builds. Check `port=$(node "$K" info | jq -er .port) && ss -lntpH "sport = :$port"` for this process on 127.0.0.1 only. Record the build SHA, pack version, ARIA, actions and screenshots in `$E`.
+Stop at the first failure of any step, but always perform the cleanup below. The subshell keeps a metadata failure from ending the interactive shell, so cleanup remains possible.
+
+For Japanese, require `ファイル`, `編集` in the workbench and `ブランチ`, `リモートブランチを表示` in the graph. Inspect both PNGs for missing glyphs. `--locale` or `lang` alone cannot prove translated strings. The demo's `Uncommitted Changes (2)` row remains English on the checked builds. Check `port=$(node "$K" info | jq -er .port) && ss -lntpH "sport = :$port"` for this process on 127.0.0.1 only. Record the build SHA, ARIA, actions and screenshots in `$E`; for Japanese also record the pack version.
 
 After verification, including failures, run `bash "$V/stop.sh" "$KEIZU_VERIFY_RUN" </dev/null` then `exit` to release Xvfb. Check `$D` is gone and `$E` survives. A failure before `instance.json` needs manual inspection: close any owned warm-up first and clean only that fresh staging directory, never the cache or evidence.
