@@ -442,7 +442,7 @@ export function isWorktreeHistoryMatch(row: GitCommitNode, hashes: ReadonlySet<s
 export type FileResolution =
   | { kind: "ok"; file: WorktreeFile }
   | { kind: "absent"; filePath: string }
-  | { kind: "ineligible" | "unborn" | "unsupported" | "changed" | "error" };
+  | { kind: "ineligible" | "unborn" | "changed" | "error" };
 
 export interface EntryKey {
   invocationId: string;

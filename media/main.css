@@ -376,6 +376,7 @@ body.unableToLoad p {
 .commitDetailsSummaryKeyValues {
   max-width: 0px;
   overflow-x: hidden;
+  overflow-wrap: anywhere;
   text-overflow: ellipsis;
 }
 .commitDetailsSummaryTop.withAvatar .commitDetailsSummaryKeyValues {
@@ -589,6 +590,8 @@ li.gitFile[tabindex]:focus-visible {
   margin: 0;
   font: inherit;
   color: var(--vscode-textLink-foreground);
+  max-width: calc(100% - 1ch);
+  text-align: left;
   cursor: pointer;
   text-decoration: underline;
 }

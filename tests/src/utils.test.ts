@@ -175,14 +175,13 @@ describe("isValidCommitHash", () => {
     expect(result).toBe(false);
   });
 
-  it("rejects a 41-character hash above the maximum length (TC-023)", () => {
+  it("rejects a 65-character hash above the maximum length (TC-023)", () => {
     // Case: TC-023
     // Given: a hash one character longer than the maximum
-    const tooLongHash = `${FULL_LENGTH_HASH}a`;
+    const tooLongHash = "a".repeat(65);
     // When: isValidCommitHash is called
     const result = isValidCommitHash(tooLongHash);
     // Then: the hash is rejected
-    expect(tooLongHash).toHaveLength(41);
     expect(result).toBe(false);
   });
 
@@ -195,15 +194,15 @@ describe("isValidCommitHash", () => {
     expect(result).toBe(false);
   });
 
-  it("rejects a 64-character SHA-256 object ID (TC-025)", () => {
+  it("accepts a 64-character SHA-256 object ID (TC-025)", () => {
     // Case: TC-025
     // Given: a 64-character hexadecimal object ID (SHA-256 repositories)
     const sha256Hash = `${FULL_LENGTH_HASH}${FULL_LENGTH_HASH.substring(0, 24)}`;
     // When: isValidCommitHash is called
     const result = isValidCommitHash(sha256Hash);
-    // Then: SHA-256 lengths stay out of scope and are rejected
+    // Then: the full SHA-256 length is accepted
     expect(sha256Hash).toHaveLength(64);
-    expect(result).toBe(false);
+    expect(result).toBe(true);
   });
 
   it("rejects non-hexadecimal characters (TC-026)", () => {
