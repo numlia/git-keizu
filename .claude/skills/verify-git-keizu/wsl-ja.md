@@ -4,7 +4,7 @@ Use the [skill's permission rules](SKILL.md#requirements-and-environment). These
 
 ## Tools across worktrees
 
-Use the existing project dependencies. On Ubuntu check `command -v Xvfb xvfb-run xauth xkbcomp mcookie jq ss unzip rg flock` and `fc-list :lang=ja family` (Noto CJK JP). If missing, have the owner install the missing packages (notably `xvfb`, `xauth`, `fonts-noto-cjk`); check the Linux binary with `ldd` for missing runtime libraries. Only cache tools, not `KEIZU_VERIFY_HOME` or profiles. A healthy cached tool is reused as-is; if setup reports an incomplete cache, inspect it or use a fresh cache instead of repairing it in place.
+Use the existing project dependencies. On Ubuntu check `command -v Xvfb xvfb-run xauth xkbcomp mcookie jq ss unzip rg flock cmp` and `fc-list :lang=ja family` (Noto CJK JP). If missing, have the owner install the missing packages (notably `xvfb`, `xauth`, `fonts-noto-cjk`); check the Linux binary with `ldd` for missing runtime libraries. Only cache tools, not `KEIZU_VERIFY_HOME` or profiles. A healthy cached tool is reused as-is; if setup reports an incomplete cache, inspect it or use a fresh cache instead of repairing it in place.
 
 ```bash
 export V=.claude/skills/verify-git-keizu/scripts
@@ -72,22 +72,22 @@ For **Push Tag**, continue at [its manual fixture steps](features/push-tag.md#dr
 ## Check and close
 
 ```bash
-node "$K" doctor
-node "$K" text '.menubar' --in workbench
-node "$K" shot workbench
-node "$K" open
-node "$K" aria toolbar --selector '#controls'
-node "$K" shot graph
 (
+  node "$K" doctor || exit 1
+  node "$K" text '.menubar' --in workbench || exit 1
+  node "$K" shot workbench || exit 1
+  node "$K" open || exit 1
+  node "$K" aria toolbar --selector '#controls' || exit 1
+  node "$K" shot graph || exit 1
   locale="$(jq -er '.locale' "$D/instance.json")" || exit 1
   if [[ "$locale" == ja ]]; then
-    pack="$(jq -e '.ja.extensions | select(any(.[]; (.extensionIdentifier.id | ascii_downcase) == "ms-ceintl.vscode-language-pack-ja"))' "$D/profile/languagepacks.json")" &&
-      printf '%s\n' "$pack" > "$E/pack.json"
+    pack="$(jq -e '.ja.extensions | select(any(.[]; (.extensionIdentifier.id | ascii_downcase) == "ms-ceintl.vscode-language-pack-ja"))' "$D/profile/languagepacks.json")" || exit 1
+    printf '%s\n' "$pack" > "$E/pack.json"
   fi
 )
 ```
 
-Stop at the first failure of any step, but always perform the cleanup below. The subshell keeps a metadata failure from ending the interactive shell, so cleanup remains possible.
+Run the block as a unit. The first failure stops the checks and leaves the interactive shell open. On failure, go directly to cleanup below.
 
 For Japanese, require `ファイル`, `編集` in the workbench and `ブランチ`, `リモートブランチを表示` in the graph. Inspect both PNGs for missing glyphs. `--locale` or `lang` alone cannot prove translated strings. The demo's `Uncommitted Changes (2)` row remains English on the checked builds. Check `port=$(node "$K" info | jq -er .port) && ss -lntpH "sport = :$port"` for this process on 127.0.0.1 only. Record the build SHA, ARIA, actions and screenshots in `$E`; for Japanese also record the pack version.
 
