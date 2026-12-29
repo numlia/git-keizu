@@ -57,6 +57,9 @@ function stateRoot() {
 function loadInstance() {
   const runId = process.env.KEIZU_VERIFY_RUN;
   if (!runId) throw new Error("Set KEIZU_VERIFY_RUN to the run id printed by start.sh");
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(runId)) {
+    throw new Error("Use a simple run id, not a path");
+  }
   const file = join(stateRoot(), "runs", runId, "instance.json");
   if (!existsSync(file)) throw new Error(`No running instance for run ${runId} (${file})`);
   return JSON.parse(readFileSync(file, "utf8"));
