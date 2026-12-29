@@ -9,21 +9,40 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 mkdir -p "${CACHE_DIR}"
 
 vscode="$(resolve_vscode)"
-if [[ -x "${vscode}" ]]; then
+if vscode_ready; then
   echo "vscode: ${vscode} (present)"
 elif [[ -n "${KEIZU_VERIFY_VSCODE:-}" ]]; then
   echo "KEIZU_VERIFY_VSCODE=${KEIZU_VERIFY_VSCODE} is not an executable" >&2
   exit 1
 else
-  archive="${CACHE_DIR}/vscode-${VSCODE_VERSION}.tar.gz"
-  echo "downloading VS Code ${VSCODE_VERSION} ..."
-  curl -fsSL --retry 3 -o "${archive}.part" \
-    "https://update.code.visualstudio.com/${VSCODE_VERSION}/linux-x64/stable"
-  mv "${archive}.part" "${archive}"
-  mkdir -p "${VSCODE_DIR}"
-  tar -xzf "${archive}" -C "${VSCODE_DIR}"
-  rm "${archive}"
-  echo "vscode: ${vscode} (downloaded)"
+  (
+    flock -x 9
+    if vscode_ready; then
+      echo "vscode: ${vscode} (present)"
+      exit 0
+    fi
+    if [[ -e "$VSCODE_DIR" || -L "$VSCODE_DIR" || -e "${VSCODE_DIR}.tar.gz" || -e "${VSCODE_DIR}.tar.gz.part" ]]; then
+      echo "Incomplete VS Code cache at ${VSCODE_DIR}; inspect it or use a fresh cache" >&2
+      exit 1
+    fi
+    # Keep partial downloads and extraction invisible to readers, even on interruption.
+    stage="$(mktemp -d "${VSCODE_DIR}.tmp.XXXXXXXX")"
+    trap 'rm -r -- "$stage"' EXIT
+    echo "downloading VS Code ${VSCODE_VERSION} ..."
+    curl -fsSL --retry 3 -o "$stage/archive.tar.gz" \
+      "https://update.code.visualstudio.com/${VSCODE_VERSION}/linux-x64/stable"
+    mkdir "$stage/build"
+    if ! tar -xzf "$stage/archive.tar.gz" -C "$stage/build"; then
+      echo 'Failed to extract the VS Code archive' >&2
+      exit 1
+    fi
+    if ! vscode_layout_ready "$stage/build"; then
+      echo 'Incomplete VS Code archive' >&2
+      exit 1
+    fi
+    mv -T -- "$stage/build" "$VSCODE_DIR"
+    echo "vscode: ${vscode} (downloaded)"
+  ) 9>>"${VSCODE_DIR}.lock"
 fi
 
 playwright="$(resolve_playwright)"

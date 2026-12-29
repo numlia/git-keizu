@@ -1,16 +1,17 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-29T00:40:07+09:00
-> Total sources: 64
-> Total physical files: 114
-> Total sections: 695
-> Total cases: 4153
+> Auto-generated: 2026-12-29T19:17:19+09:00
+> Total sources: 65
+> Total physical files: 115
+> Total sections: 698
+> Total cases: 4166
 
 ## Source File -> Perspectives (Forward Lookup)
 
 | Source File | Storage Mode | Perspectives Entry | Shards | Sections | Cases | Last Updated |
 |-------------|--------------|--------------------|--------|----------|-------|--------------|
-| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 1 | 1 | 2026-12-07 |
+| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 3 | 5 | 2026-12-29 |
+| `.claude/skills/verify-git-keizu/scripts/tag-targets.sh` | single-file | `skills/verify-git-keizu/tag-targets-test.md` | 1 | 1 | 9 | 2026-12-29 |
 | `Dependency automation operational contract` | single-file | `dependency-automation-test.md` | 1 | 1 | 25 | 2026-08-04 |
 | `l10n/bundle.l10n.ja.json` | single-file | `l10n/bundle.l10n.ja-test.md` | 1 | 1 | 3 | 2026-10-07 |
 | `l10n/bundle.l10n.json` | single-file | `l10n/bundle.l10n-test.md` | 1 | 1 | 3 | 2026-10-07 |
@@ -169,6 +170,7 @@
 | Feature 065-01 (#177) | `l10n/web/web.l10n.en.json-test.md`, `l10n/web/web.l10n.ja.json-test.md`, `src/dataSource-test/INDEX.md`, `src/gitGraphView-test/INDEX.md`, `src/types-test.md`, `web/commitMenu-test.md`, `web/dialogs-test.md`, `web/i18n-test.md`, `web/main-test/INDEX.md`, `web/messageHandler-test/INDEX.md`, `web/refMenu-test/INDEX.md` |
 | K2 demo-repository-config (light-spec-plan) | `scripts/readme-media/make-demo-repo-test.md` |
 | PR #163 verification action log | `skills/verify-git-keizu/keizu-test.md` |
+| PR #179 verification safeguards | `skills/verify-git-keizu/keizu-test.md`, `skills/verify-git-keizu/tag-targets-test.md` |
 | light-spec-plan notes/features/042/spec.md | `src/avatarManager-test.md` |
 | notes/features/044/memo-対応プラン.md | `web/dialogs-test.md` |
 | test-plan | `web/stashMenu-test.md` |

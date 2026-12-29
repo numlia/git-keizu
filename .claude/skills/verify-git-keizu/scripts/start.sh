@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Starts an isolated VS Code that loads this checkout's development build of Git Keizu
 # (--extensionDevelopmentPath) on a fresh demo repository, with CDP on a free local port.
-# Usage: start.sh [--run-id ID] [--repo PATH] [--port PORT] [--locale en] [--no-build]
-#   --repo      open an existing repository instead of a fresh demo (operations will change it)
-#   --no-build  skip `pnpm run compile` (only when out/ is known to match the sources)
+# Usage: start.sh [--run-id ID] [--repo PATH] [--port PORT] [--locale en|ja] [--no-build]
+#                 [--build-root PATH]
+#   --repo        open an existing repository instead of a fresh demo (operations will change it)
+#   --no-build    skip `pnpm run compile` (only when out/ is known to match the sources)
+#   --build-root  run a separate trusted checkout's product against the same skill;
+#                 evidence remains in this checkout
 # Prints `export KEIZU_VERIFY_RUN=<id>` on success; keizu.mjs and stop.sh need that id.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -21,14 +24,20 @@ while [[ $# -gt 0 ]]; do
     --port) port="$2"; shift 2 ;;
     --locale) locale="$2"; shift 2 ;;
     --no-build) build=0; shift ;;
+    --build-root) REPO_ROOT="$(cd "$2" && pwd -P)"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 64 ;;
   esac
 done
 
+if [[ ! "${run_id}" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]]; then
+  echo 'Use a simple run id, not a path' >&2
+  exit 64
+fi
+
 vscode="$(resolve_vscode)"
 playwright="$(resolve_playwright)"
-if [[ ! -x "${vscode}" || ! -f "${playwright}" ]]; then
-  echo "VS Code or playwright-core is missing; run ${VERIFY_SCRIPT_DIR}/setup.sh first" >&2
+if ! vscode_ready || [[ ! -f "${playwright}" ]]; then
+  echo "VS Code or playwright-core is missing or incomplete; run ${VERIFY_SCRIPT_DIR}/setup.sh first" >&2
   exit 1
 fi
 if [[ ! -d "${REPO_ROOT}/node_modules" ]]; then
@@ -38,7 +47,21 @@ fi
 
 run_dir="${RUNS_DIR}/${run_id}"
 evidence_dir="${EVIDENCE_ROOT}/${run_id}"
-if [[ -e "${run_dir}" ]]; then
+if [[ "${locale}" == ja ]]; then
+  # Japanese runs use a manually staged, disposable language pack and profile.
+  if [[ "${GIT_ALLOW_PROTOCOL:-}" != file || "${GIT_CONFIG_GLOBAL:-}" != /dev/null ||
+        "${GIT_CONFIG_NOSYSTEM:-}" != 1 || "${HOME}" != "${run_dir}/home" ]]; then
+    echo 'Use the isolated Japanese shell from wsl-ja.md' >&2
+    exit 1
+  fi
+  if [[ -L "${run_dir}" || -L "${run_dir}/profile" || -L "${run_dir}/extensions" ||
+        -e "${run_dir}/instance.json" || -e "${evidence_dir}" ||
+        ! -d "${run_dir}/extensions" || ! -f "${run_dir}/profile/languagepacks.json" ]] ||
+    ! jq -e '.ja.extensions[] | select((.extensionIdentifier.id | ascii_downcase) == "ms-ceintl.vscode-language-pack-ja")' "${run_dir}/profile/languagepacks.json" >/dev/null; then
+    echo 'Stage the Japanese language pack for a fresh run first (see SKILL.md)' >&2
+    exit 1
+  fi
+elif [[ -e "${run_dir}" ]]; then
   echo "run ${run_id} already exists at ${run_dir}" >&2
   exit 1
 fi
@@ -67,6 +90,7 @@ setsid "${vscode}" \
   "--extensionDevelopmentPath=${REPO_ROOT}" \
   "--user-data-dir=${run_dir}/profile" \
   "--extensions-dir=${run_dir}/extensions" \
+  --remote-debugging-address=127.0.0.1 \
   "--remote-debugging-port=${port}" \
   --disable-workspace-trust --skip-welcome --skip-release-notes --disable-telemetry \
   "--locale=${locale}" --new-window "${repo}" \

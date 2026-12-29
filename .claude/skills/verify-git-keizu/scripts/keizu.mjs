@@ -16,6 +16,7 @@ const POLL_MS = 250;
 const PALETTE_SETTLE_MS = 400;
 const PALETTE_RETRY_MS = 1500;
 const OPEN_COMMAND = "Git Keizu: View Git Keizu";
+const OPEN_COMMAND_JA = "Git Keizu: Git Keizu を表示";
 const STATUS_BAR_TEXT = "Git Keizu";
 /** The graph webview is the frame that holds the commit table. */
 const VIEW_MARKER = "#commitTable";
@@ -41,21 +42,37 @@ const HELP = `Commands (selectors are Playwright selectors; --in view (default) 
   aria NAME [--in ...] [--selector SEL]  ARIA snapshot to <evidence>/NAME.aria.yaml
   run FILE.mjs                       run a scenario: export default async ({ page, view, evidence, instance })`;
 
-function repoRoot() {
-  const result = spawnSync("git", ["-C", SCRIPT_DIR, "rev-parse", "--show-toplevel"], {
-    encoding: "utf8"
-  });
+function revParse(dir, ref) {
+  // Standalone CLI calls do not source env.sh. Keep Git policy settings intact.
+  const env = { ...process.env };
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+  ]) {
+    delete env[key];
+  }
+  const result = spawnSync("git", ["-C", dir, "rev-parse", ref], { encoding: "utf8", env });
   if (result.status !== 0) throw new Error(`git rev-parse failed: ${result.stderr}`);
   return result.stdout.trim();
 }
 
 function stateRoot() {
-  return process.env.KEIZU_VERIFY_HOME ?? join(repoRoot(), ".tmp", "verify-git-keizu");
+  return (
+    process.env.KEIZU_VERIFY_HOME ??
+    join(revParse(SCRIPT_DIR, "--show-toplevel"), ".tmp", "verify-git-keizu")
+  );
 }
 
 function loadInstance() {
   const runId = process.env.KEIZU_VERIFY_RUN;
   if (!runId) throw new Error("Set KEIZU_VERIFY_RUN to the run id printed by start.sh");
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(runId)) {
+    throw new Error("Use a simple run id, not a path");
+  }
   const file = join(stateRoot(), "runs", runId, "instance.json");
   if (!existsSync(file)) throw new Error(`No running instance for run ${runId} (${file})`);
   return JSON.parse(readFileSync(file, "utf8"));
@@ -256,9 +273,7 @@ async function doctor(instance) {
       ? "no source under src/ or web/ is newer than out/"
       : "src/ or web/ changed after the build; restart with start.sh (it compiles)"
   );
-  const head = spawnSync("git", ["-C", instance.repoRoot, "rev-parse", "HEAD"], {
-    encoding: "utf8"
-  }).stdout.trim();
+  const head = revParse(instance.repoRoot, "HEAD");
   check(
     "head",
     true,
@@ -320,12 +335,17 @@ async function main() {
           .locator(".statusbar-item", { hasText: STATUS_BAR_TEXT })
           .first()
           .waitFor({ timeout });
+        if (instance.locale === "ja") {
+          const language = await page.locator("html").getAttribute("lang", { timeout });
+          if (language !== "ja") throw new Error(`Expected Japanese workbench, got ${language}`);
+        }
         result = "workbench ready, Git Keizu active";
         break;
       }
       case "palette":
       case "open": {
-        const text = command === "open" ? OPEN_COMMAND : args[0];
+        const openCommand = instance.locale === "ja" ? OPEN_COMMAND_JA : OPEN_COMMAND;
+        const text = command === "open" ? openCommand : args[0];
         await openPalette(page, timeout);
         await page.keyboard.type(text);
         await page.waitForTimeout(PALETTE_SETTLE_MS);
@@ -334,6 +354,12 @@ async function main() {
         if (command === "open") {
           const view = await findView(page, VIEW_TIMEOUT_MS);
           await view.locator(".commit").first().waitFor({ timeout: VIEW_TIMEOUT_MS });
+          if (
+            instance.locale === "ja" &&
+            (await view.locator("html").getAttribute("lang")) !== "ja"
+          ) {
+            throw new Error("Git Keizu did not open in Japanese");
+          }
           result = `view open, ${await view.locator(".commit").count()} commit rows`;
         } else {
           result = `ran "${text}"`;

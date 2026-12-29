@@ -3,9 +3,40 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 const cli = resolve(".claude/skills/verify-git-keizu/scripts/keizu.mjs");
+
+async function readRunInfo(runId: string) {
+  const home = await mkdtemp(join(tmpdir(), "keizu-info-"));
+  onTestFinished(() => rm(home, { recursive: true }));
+  const active = join(home, "runs", "ja-1.0");
+  const saved = join(home, "evidence", "finished");
+  await mkdir(active, { recursive: true });
+  await mkdir(saved, { recursive: true });
+  await writeFile(join(active, "instance.json"), JSON.stringify({ runId: "ja-1.0" }));
+  await writeFile(join(saved, "instance.json"), JSON.stringify({ runId: "finished" }));
+  return spawnSync(process.execPath, [cli, "info"], {
+    encoding: "utf8",
+    env: { ...process.env, KEIZU_VERIFY_HOME: home, KEIZU_VERIFY_RUN: runId }
+  });
+}
+
+it("reads metadata for a run ID with an embedded dot", async () => {
+  const result = await readRunInfo("ja-1.0");
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ runId: "ja-1.0" });
+});
+
+it.each(["../evidence/finished", ".", "..", ".hidden", "nested/run"])(
+  "rejects run ID %s before looking up metadata",
+  async (runId) => {
+    const result = await readRunInfo(runId);
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe("Use a simple run id, not a path");
+    expect(result.stdout).toBe("");
+  }
+);
 
 it("records a failed readiness connection in the run's action log", async () => {
   const home = await mkdtemp(join(tmpdir(), "keizu-actions-"));

@@ -18,8 +18,8 @@ Start, health check and clean-up are in [`../SKILL.md`](../SKILL.md).
   ```
 
 - `node "$K" doctor` exits 0. Never drive an instance this run did not start.
-- The UI is English (`--locale en`, the start.sh default). Menu and button texts below are the
-  English labels.
+- English is the default. [Push Tag](./push-tag.md) uses its own [Japanese setup](../wsl-ja.md) and
+  fresh local targets instead; do not use the English reset command there.
 
 ## Driving rules
 
@@ -71,3 +71,5 @@ observable evidence.
   and the branch it leaves in the repository.
 - [File history](./file-history.md): opening a file's history from the explorer and the editor,
   stepping through it, and exiting.
+- [Push a tag](./push-tag.md): tag badge menu, Japanese confirmation, destination selection on
+  supporting builds, cancellation and rejection.

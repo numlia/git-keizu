@@ -7,8 +7,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 readonly GRACE_SECONDS=10
 run_id="${1:-${KEIZU_VERIFY_RUN:-}}"
-if [[ -z "${run_id}" ]]; then
-  echo "usage: stop.sh RUN_ID (or set KEIZU_VERIFY_RUN)" >&2
+if [[ ! "${run_id}" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]]; then
+  echo "usage: stop.sh RUN_ID (or set KEIZU_VERIFY_RUN); use a simple run id, not a path" >&2
   exit 64
 fi
 run_dir="${RUNS_DIR}/${run_id}"
