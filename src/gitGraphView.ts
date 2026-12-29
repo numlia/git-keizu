@@ -195,8 +195,6 @@ function fileResolutionMessage(result: Exclude<FileResolution, { kind: "ok" }>):
       return hostT("Choose a file in a Git worktree to show its history.");
     case "unborn":
       return hostT("This worktree has no HEAD commit yet.");
-    case "unsupported":
-      return hostT("File history requires a repository with 40-character commit IDs.");
     case "changed":
       return hostT("The worktree checkout changed. Run Show File History again.");
     case "error":

@@ -12,7 +12,6 @@
   "Deleted in {0}": "{0} で削除",
   "Either the current workspace does not contain a Git repository, or the Git executable could not be found.": "現在のワークスペースに Git リポジトリが含まれていないか、Git 実行ファイルが見つかりません。",
   "Fetch --prune": "フェッチ --prune",
-  "File history requires a repository with 40-character commit IDs.": "ファイル履歴を表示するには、40 桁のコミット ID を使うリポジトリが必要です。",
   "Git Keizu status": "Git Keizuの状態",
   "Git did not confirm the requested tag destination.": "Git は指定した送信先にタグがプッシュされたことを確認できませんでした。",
   "If you are using a portable Git installation, make sure you have set the Visual Studio Code Setting \"git.path\" to the path of your portable installation (e.g. \"C:\\\\Program Files\\\\Git\\\\bin\\\\git.exe\" on Windows).": "ポータブル版 Git を使用している場合は、Visual Studio Code の設定 \"git.path\" にポータブル版 Git のパス (Windows の例: \"C:\\\\Program Files\\\\Git\\\\bin\\\\git.exe\") を設定してください。",

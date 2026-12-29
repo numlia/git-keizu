@@ -104,7 +104,6 @@ const HISTORY_ANCESTRY_FILES = ["shallow", "info/grafts"];
 const HISTORY_CONFIG_PATTERN = "^(core\\.usereplacerefs|mailmap\\.(file|blob)|log\\.mailmap)$";
 const GIT_CONFIG_NO_MATCH = 1;
 const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const SHA1_HEX_LENGTH = 40;
 const GIT_QUIET_NEGATIVE = 1;
 const GIT_INITIAL_HEAD = "(initial)";
 const GIT_DETACHED_HEAD = "(detached)";
@@ -285,7 +284,7 @@ function classifyTreeEntry(stdout: string, file: WorktreeFile): FileResolution {
   const tab = stdout.indexOf(TAB_SEPARATOR);
   if (tab < 0 || stdout.slice(tab + 1) !== `${file.filePath}\0`) return { kind: "error" };
   const header =
-    /^(100644 blob|100755 blob|120000 blob|040000 tree|160000 commit) [a-f0-9]{40}$/.exec(
+    /^(100644 blob|100755 blob|120000 blob|040000 tree|160000 commit) (?:[a-f0-9]{40}|[a-f0-9]{64})$/.exec(
       stdout.slice(0, tab)
     );
   if (header === null) return { kind: "error" };
@@ -1887,7 +1886,6 @@ export class DataSource {
       return { kind: absent ? "unborn" : "error" };
     }
     if (oid !== originHash) return { kind: "changed" };
-    if (originHash.length !== SHA1_HEX_LENGTH) return { kind: "unsupported" };
     return { kind: "ok", file: { repo, filePath, originHash, branchRef } };
   }
 

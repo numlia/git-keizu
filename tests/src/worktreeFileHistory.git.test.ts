@@ -350,12 +350,18 @@ describe("resolving and traversing the committed file", () => {
     expect(await resolveFile("x")).toEqual({ kind: "error" });
   });
   // Case: TC-418
-  it("distinguishes unsupported hashes from malformed revisions", async () => {
+  it("reads SHA-256 history and details but rejects malformed revisions", async () => {
     repo = join(root, "sha256");
     await init(repo, "--object-format=sha256");
     await put("x");
-    commit(repo);
-    expect(await resolveFile("x")).toEqual({ kind: "unsupported" });
+    const head = commit(repo);
+    expect(head).toHaveLength(64);
+    expect(await resolveFile("x")).toEqual(origin(repo, "x", head));
+    expect(await ds.getFileHistory(repo, head, "x")).toMatchObject([{ hash: head, type: "A" }]);
+    expect(await ds.commitDetails(repo, head, false, false)).toMatchObject({
+      hash: head,
+      fileChanges: [{ newFilePath: "x", type: "A" }]
+    });
     for (const value of ["123abcd", "invalid"]) {
       const fault = intercept((args) =>
         args.includes("HEAD^{commit}") ? ok(`${value}\n`) : undefined

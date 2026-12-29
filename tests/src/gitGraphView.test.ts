@@ -1515,7 +1515,6 @@ describe("GitKeizuView createOrShow registration await (S36)", () => {
       for (const [kind, expected] of [
         ["absent", "“x.ts” is absent from this worktree’s HEAD."],
         ["unborn", "This worktree has no HEAD commit yet."],
-        ["unsupported", "File history requires a repository with 40-character commit IDs."],
         ["changed", "The worktree checkout changed. Run Show File History again."],
         ["error", "Unable to look up file history in this worktree."],
         ["ineligible", "Choose a file in a Git worktree to show its history."]

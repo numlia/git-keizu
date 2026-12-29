@@ -2657,9 +2657,9 @@ describe("getFileHistory against real repositories (S50)", () => {
     hashOf(subject: string): string {
       const line = this.git(["log", "--all", "--format=%H %s"])
         .split("\n")
-        .find((l) => l.substring(41) === subject);
+        .find((l) => l.slice(l.indexOf(" ") + 1) === subject);
       if (line === undefined) throw new Error(`no commit with subject ${subject}`);
-      return line.substring(0, 40);
+      return line.slice(0, line.indexOf(" "));
     }
   }
 
