@@ -42,16 +42,29 @@ const HELP = `Commands (selectors are Playwright selectors; --in view (default) 
   aria NAME [--in ...] [--selector SEL]  ARIA snapshot to <evidence>/NAME.aria.yaml
   run FILE.mjs                       run a scenario: export default async ({ page, view, evidence, instance })`;
 
-function repoRoot() {
-  const result = spawnSync("git", ["-C", SCRIPT_DIR, "rev-parse", "--show-toplevel"], {
-    encoding: "utf8"
-  });
+function revParse(dir, ref) {
+  // Standalone CLI calls do not source env.sh. Keep Git policy settings intact.
+  const env = { ...process.env };
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+  ]) {
+    delete env[key];
+  }
+  const result = spawnSync("git", ["-C", dir, "rev-parse", ref], { encoding: "utf8", env });
   if (result.status !== 0) throw new Error(`git rev-parse failed: ${result.stderr}`);
   return result.stdout.trim();
 }
 
 function stateRoot() {
-  return process.env.KEIZU_VERIFY_HOME ?? join(repoRoot(), ".tmp", "verify-git-keizu");
+  return (
+    process.env.KEIZU_VERIFY_HOME ??
+    join(revParse(SCRIPT_DIR, "--show-toplevel"), ".tmp", "verify-git-keizu")
+  );
 }
 
 function loadInstance() {
@@ -260,9 +273,7 @@ async function doctor(instance) {
       ? "no source under src/ or web/ is newer than out/"
       : "src/ or web/ changed after the build; restart with start.sh (it compiles)"
   );
-  const head = spawnSync("git", ["-C", instance.repoRoot, "rev-parse", "HEAD"], {
-    encoding: "utf8"
-  }).stdout.trim();
+  const head = revParse(instance.repoRoot, "HEAD");
   check(
     "head",
     true,

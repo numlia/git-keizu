@@ -2,6 +2,9 @@
 # Everything lives under the checkout's .tmp/ (gitignored) unless KEIZU_VERIFY_HOME says otherwise.
 # KEIZU_VERIFY_CACHE may point at an optional shared cache (e.g. ~/.cache) reused across checkouts.
 
+# Inherited repository paths override even git -C and can redirect demo writes.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+
 VERIFY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 VERIFY_SKILL_DIR="$(dirname "${VERIFY_SCRIPT_DIR}")"
 REPO_ROOT="$(git -C "${VERIFY_SCRIPT_DIR}" rev-parse --show-toplevel)"
