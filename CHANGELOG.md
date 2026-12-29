@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-29
+
+This release fixes **Push Tag**, which always pushed to a remote named `origin` ([#177](https://github.com/numlia/git-keizu/issues/177)).
+
+### Fixed
+
+- **Push Tag with a remote not named `origin`**: **Push Tag** always sent the tag to `origin`. It failed in a repository whose remote has another name, and it pushed to `origin` when you meant a different remote. It now shows the tag and its destination in one dialog before anything is sent. With one remote, you confirm the tag and that remote. With several, you choose from a list sorted by name with nothing preselected, and **Push** stays disabled until you pick one. The dialog is the same from a tag label and from the **+N** label list.
+- **Only the selected tag is pushed**: The push sends exactly that tag to the remote you confirmed, including when a branch has the same name. `push.followTags` and a push refspec configured for the remote no longer add other refs. Git Keizu reads the remotes again just before pushing. If the remote or the tag is no longer there, or the remotes cannot be read, it stops with an error instead of trying another remote.
+- **Push Tag errors**: A repository with no remotes and a remote list that could not be read now show different messages. A push that Git does not confirm for the selected remote is reported as an error. A result that arrives after you opened another dialog or switched repositories no longer closes that dialog. The error appears above the graph with the repository and tag name, and stays until the next full refresh or a successful retry.
+
 ## [1.13.0] - 2026-12-14
 
 ### Added
@@ -795,7 +805,8 @@ This release is a codebase-wide correctness and robustness pass: 32 defects foun
 
 Initial release as Git Keizu — forked from [neo-git-graph](https://github.com/asispts/neo-git-graph) (originally [Git Graph](https://github.com/mhutchie/vscode-git-graph) by mhutchie, MIT).
 
-[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.13.0...HEAD
+[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.13.1...HEAD
+[1.13.1]: https://github.com/numlia/git-keizu/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/numlia/git-keizu/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/numlia/git-keizu/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/numlia/git-keizu/compare/v1.10.1...v1.11.0
