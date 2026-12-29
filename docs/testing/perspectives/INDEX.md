@@ -1,16 +1,17 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-13T21:36:38+09:00
-> Total sources: 64
-> Total physical files: 114
-> Total sections: 683
-> Total cases: 4073
+> Auto-generated: 2026-12-29T10:49:41+09:00
+> Total sources: 65
+> Total physical files: 115
+> Total sections: 685
+> Total cases: 4084
 
 ## Source File -> Perspectives (Forward Lookup)
 
 | Source File | Storage Mode | Perspectives Entry | Shards | Sections | Cases | Last Updated |
 |-------------|--------------|--------------------|--------|----------|-------|--------------|
-| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 1 | 1 | 2026-12-07 |
+| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 2 | 3 | 2026-12-29 |
+| `.claude/skills/verify-git-keizu/scripts/tag-targets.sh` | single-file | `skills/verify-git-keizu/tag-targets-test.md` | 1 | 1 | 9 | 2026-12-29 |
 | `Dependency automation operational contract` | single-file | `dependency-automation-test.md` | 1 | 1 | 25 | 2026-08-04 |
 | `l10n/bundle.l10n.ja.json` | single-file | `l10n/bundle.l10n.ja-test.md` | 1 | 1 | 3 | 2026-10-07 |
 | `l10n/bundle.l10n.json` | single-file | `l10n/bundle.l10n-test.md` | 1 | 1 | 3 | 2026-10-07 |
@@ -168,6 +169,7 @@
 | Feature 064-02 (historical image preview) | `package.json-test.md`, `src/dataSource-test/INDEX.md`, `src/gitGraphView-test/INDEX.md`, `src/historicalImageFileSystem-test.md`, `src/types-test.md`, `web/fileTree-test.md`, `web/main-test/INDEX.md` |
 | K2 demo-repository-config (light-spec-plan) | `scripts/readme-media/make-demo-repo-test.md` |
 | PR #163 verification action log | `skills/verify-git-keizu/keizu-test.md` |
+| PR #179 verification safeguards | `skills/verify-git-keizu/keizu-test.md`, `skills/verify-git-keizu/tag-targets-test.md` |
 | light-spec-plan notes/features/042/spec.md | `src/avatarManager-test.md` |
 | notes/features/044/memo-対応プラン.md | `web/dialogs-test.md` |
 | test-plan | `web/stashMenu-test.md` |
