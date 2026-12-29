@@ -97,6 +97,7 @@ Right-click commits, branches, tags, stash entries, or uncommitted changes to ac
 
 - Checkout, cherry-pick, merge, rebase, create branches, manage tags, and apply or pop stashes.
 - Pull and push the current branch, including choosing an upstream when one has not been configured. Fetch automatically prunes stale remote-tracking references.
+- Push a tag to any remote, whatever its name. **Push Tag** shows the tag and its destination before anything is sent, and with several remotes you choose one from a list with nothing preselected.
 - Common actions appear first, while less-used and destructive actions are grouped under **More…**. Confirmation dialogs expose relevant Git options before execution.
 - **Branch Cleanup** collects every local branch into one panel with the facts needed to decide whether it can be deleted — ancestry against a comparison branch, ahead/behind counts, tree differences, upstream state, worktree usage, and last commit date — then lets you show a branch in the graph, create a worktree for a branch that is not already checked out in one, or open its delete dialog. Those three actions are icons, and the name appears when you hover. It gives no safe-or-unsafe verdict and deletes nothing on its own.
 - When a branch deletion is rejected because Git could not confirm the branch is fully merged, the error dialog explains why — including after squash merges and rebases — and what to check before using Force Delete, with the original Git output preserved in a collapsible section.
