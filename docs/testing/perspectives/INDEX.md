@@ -1,16 +1,16 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-29T12:06:51+09:00
+> Auto-generated: 2026-12-29T19:17:19+09:00
 > Total sources: 65
 > Total physical files: 115
-> Total sections: 697
-> Total cases: 4164
+> Total sections: 698
+> Total cases: 4166
 
 ## Source File -> Perspectives (Forward Lookup)
 
 | Source File | Storage Mode | Perspectives Entry | Shards | Sections | Cases | Last Updated |
 |-------------|--------------|--------------------|--------|----------|-------|--------------|
-| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 2 | 3 | 2026-12-29 |
+| `.claude/skills/verify-git-keizu/scripts/keizu.mjs` | single-file | `skills/verify-git-keizu/keizu-test.md` | 1 | 3 | 5 | 2026-12-29 |
 | `.claude/skills/verify-git-keizu/scripts/tag-targets.sh` | single-file | `skills/verify-git-keizu/tag-targets-test.md` | 1 | 1 | 9 | 2026-12-29 |
 | `Dependency automation operational contract` | single-file | `dependency-automation-test.md` | 1 | 1 | 25 | 2026-08-04 |
 | `l10n/bundle.l10n.ja.json` | single-file | `l10n/bundle.l10n.ja-test.md` | 1 | 1 | 3 | 2026-10-07 |
