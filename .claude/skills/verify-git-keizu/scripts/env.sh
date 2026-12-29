@@ -31,3 +31,19 @@ resolve_playwright() {
     printf '%s\n' "${PLAYWRIGHT_DIR}/node_modules/playwright-core/index.mjs"
   fi
 }
+
+vscode_layout_ready() {
+  local root="$1/VSCode-linux-x64"
+  [[ -f "$root/code" && -x "$root/code" && -x "$root/bin/code" &&
+     -s "$root/resources/app/product.json" && -s "$root/resources/app/out/main.js" ]]
+}
+
+vscode_ready() {
+  if [[ -n "${KEIZU_VERIFY_VSCODE:-}" ]]; then
+    [[ -f "$KEIZU_VERIFY_VSCODE" && -x "$KEIZU_VERIFY_VSCODE" ]]
+    return
+  fi
+  # Older setups kept the archive beside the destination until extraction succeeded.
+  [[ ! -e "${VSCODE_DIR}.tar.gz" && ! -e "${VSCODE_DIR}.tar.gz.part" ]] &&
+    vscode_layout_ready "$VSCODE_DIR"
+}

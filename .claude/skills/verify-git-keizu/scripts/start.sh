@@ -36,8 +36,8 @@ fi
 
 vscode="$(resolve_vscode)"
 playwright="$(resolve_playwright)"
-if [[ ! -x "${vscode}" || ! -f "${playwright}" ]]; then
-  echo "VS Code or playwright-core is missing; run ${VERIFY_SCRIPT_DIR}/setup.sh first" >&2
+if ! vscode_ready || [[ ! -f "${playwright}" ]]; then
+  echo "VS Code or playwright-core is missing or incomplete; run ${VERIFY_SCRIPT_DIR}/setup.sh first" >&2
   exit 1
 fi
 if [[ ! -d "${REPO_ROOT}/node_modules" ]]; then
