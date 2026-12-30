@@ -421,7 +421,7 @@
   "packageManager": "pnpm@10.34.5",
   "pnpm": {
     "overrides": {
-      "@vscode/vsce@4.1.1>minimatch": "11.0.23",
+      "@vscode/vsce@4.1.1>minimatch": "11.0.31",
       "cross-spawn": "^7.1.2",
       "fast-uri": "^3.1.6",
       "js-yaml": "^4.3.2",
