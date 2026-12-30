@@ -1445,6 +1445,9 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
     config: string[];
   }
 
+  // Capture the suite's requested format before the fixture clears inherited Git settings.
+  const objectFormat = process.env.GIT_DEFAULT_HASH ?? "sha1";
+  const formatArg = `--object-format=${objectFormat}`;
   const spawnMock = vi.mocked(cp.spawn);
   const roots: string[] = [];
   let ds: DataSource;
@@ -1480,7 +1483,8 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
     const noHooks = path.join(root, "no-hooks");
     await fs.mkdir(repo);
     await fs.mkdir(noHooks);
-    git(repo, ["init", "-b", MAIN_BRANCH, "."]);
+    git(repo, ["init", formatArg, "-b", MAIN_BRANCH, "."]);
+    expect(git(repo, ["rev-parse", "--show-object-format"])).toBe(objectFormat);
     git(repo, ["config", "user.email", "test@example.com"]);
     git(repo, ["config", "user.name", "Test User"]);
     git(repo, ["config", "commit.gpgsign", "false"]);
@@ -1490,7 +1494,8 @@ describe("pushTag against real repositories (S66)", { timeout: 30_000 }, () => {
     const bares: Record<string, string> = {};
     for (const name of [...registered, ...unregistered]) {
       const bare = path.join(root, `${name}.git`);
-      git(root, ["init", "--bare", "-b", MAIN_BRANCH, bare]);
+      git(root, ["init", "--bare", formatArg, "-b", MAIN_BRANCH, bare]);
+      expect(git(bare, ["rev-parse", "--show-object-format"])).toBe(objectFormat);
       git(bare, ["config", "core.hooksPath", noHooks]);
       bares[name] = bare;
     }
