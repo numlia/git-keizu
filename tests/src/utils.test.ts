@@ -143,7 +143,7 @@ describe("isValidCommitHash", () => {
     // Given: a full-length lowercase hexadecimal commit hash
     // When: isValidCommitHash is called
     const result = isValidCommitHash(FULL_LENGTH_HASH);
-    // Then: the hash is accepted (also covers the maximum length boundary)
+    // Then: a full SHA-1 hash is accepted
     expect(FULL_LENGTH_HASH).toHaveLength(40);
     expect(result).toBe(true);
   });
@@ -239,6 +239,16 @@ describe("isValidCommitHash", () => {
     const result = isValidCommitHash("-abcd");
     // Then: the value is rejected so no option can reach the Git arguments
     expect(result).toBe(false);
+  });
+
+  it("accepts a 41-character SHA-256 abbreviation beyond the SHA-1 length (TC-030)", () => {
+    // Case: TC-030
+    expect(isValidCommitHash("a".repeat(41))).toBe(true);
+  });
+
+  it("accepts a 63-character SHA-256 abbreviation just below the maximum (TC-031)", () => {
+    // Case: TC-031
+    expect(isValidCommitHash("a".repeat(63))).toBe(true);
   });
 });
 

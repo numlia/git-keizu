@@ -151,6 +151,9 @@ expect(mockSend).toHaveBeenCalledWith(entry.email, expect.stringContaining("done
 # Run all tests (CI mode)
 pnpm run test:ci
 
+# Repeat the Git integration tests with SHA-256 repositories
+GIT_DEFAULT_HASH=sha256 pnpm run test:ci .git.test.ts
+
 # Run all tests (watch mode)
 pnpm run test
 
@@ -160,6 +163,8 @@ pnpm exec vitest run tests/src/utils.test.ts
 # Get coverage report
 pnpm exec vitest run --coverage
 ```
+
+If `git stash push` fails during SHA-256 fixture setup, check the [Git version and known stash issue](../README.md#requirements) before diagnosing an extension regression.
 
 ---
 

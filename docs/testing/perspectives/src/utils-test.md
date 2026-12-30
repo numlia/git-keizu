@@ -107,50 +107,53 @@ A fix that replaces the old two-stage path traversal check (first stage `filePat
 
 > Origin: Feature 052 (detached-worktree-display) (light-spec-plan)
 > Added: 2026-08-08
+> Updated: 2026-12-30
 > Status: active
 > Supersedes: -
 > Signature: `isValidCommitHash(hash: string): boolean`
-> Target Path: `src/utils.ts` (`isValidCommitHash()`; update to a line range after implementation)
+> Target Path: `src/utils.ts` (`isValidCommitHash()`)
 > Test File: `tests/src/utils.test.ts`
 
-An addition that moves the private helper of `src/dataSource.ts` (`/^[0-9a-f]{4,40}$/i`) to `src/utils.ts` and exports it, so that DataSource and `src/worktree.ts` use the same rule. The value range stays as it is, and it fixes that 64-character SHA-256 object IDs are rejected as out of scope for this change. The behavior of each call site at the original location is covered by the existing sections of `src/dataSource-test/`; this section covers only the value range of the helper itself.
+The shared helper accepts 4 to 64 hexadecimal digits, case insensitive. A full SHA-1 ID has 40 digits and a full SHA-256 ID has 64. Longer abbreviations (41 to 63 digits) are valid in SHA-256 repositories. Git resolves the ID in the target repository.
 
-| Case ID | Input / Precondition                                 | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result | Notes                                                        |
-| ------- | ---------------------------------------------------- | -------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------ |
-| TC-019  | `hash` = 40-character lowercase hex string           | Normal - full length hash                                                  | Returns `true`  | Normal full hash. Also serves as the maximum length boundary |
-| TC-020  | `hash` = `"ABCD1234"` (uppercase hex)                | Normal - case insensitive                                                  | Returns `true`  | Keeps the `/i` flag                                          |
-| TC-021  | `hash` = `"abcd"` (4 characters)                     | Boundary - minimum length                                                  | Returns `true`  | Lower limit of a short hash                                  |
-| TC-022  | `hash` = `"abc"` (3 characters)                      | Boundary - minimum minus one                                               | Returns `false` | Lower limit -1                                               |
-| TC-023  | `hash` = 41-character hex string                     | Boundary - maximum plus one                                                | Returns `false` | Upper limit +1                                               |
-| TC-024  | `hash` = `""` (empty string)                         | Boundary - empty                                                           | Returns `false` | Empty input                                                  |
-| TC-025  | `hash` = 64-character hex string (SHA-256 object ID) | Boundary - sha-256 length rejected                                         | Returns `false` | Explicitly fixes the out-of-scope contract of chapter 6      |
-| TC-026  | `hash` = `"zzzz"` (non-hex letters)                  | Type - non-hex character                                                   | Returns `false` | Character class check                                        |
-| TC-027  | `hash` = `"abcd\n"` (trailing newline)               | Validation - trailing newline rejected                                     | Returns `false` | Confirms that `$` does not act as a multiline boundary       |
-| TC-028  | `hash` = `" abcd"` (leading space)                   | Validation - surrounding whitespace rejected                               | Returns `false` | Rejected without trimming                                    |
-| TC-029  | `hash` = `"-abcd"` (option-like string)              | Validation - option-like argument rejected                                 | Returns `false` | Ensures no option is passed to Git arguments                 |
+| Case ID | Input / Precondition                                 | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result | Notes                                                  |
+| ------- | ---------------------------------------------------- | -------------------------------------------------------------------------- | --------------- | ------------------------------------------------------ |
+| TC-019  | `hash` = 40-character lowercase hex string           | Normal - full length hash                                                  | Returns `true`  | Full SHA-1 ID                                          |
+| TC-020  | `hash` = `"ABCD1234"` (uppercase hex)                | Normal - case insensitive                                                  | Returns `true`  | Keeps the `/i` flag                                    |
+| TC-021  | `hash` = `"abcd"` (4 characters)                     | Boundary - minimum length                                                  | Returns `true`  | Lower limit of a short hash                            |
+| TC-022  | `hash` = `"abc"` (3 characters)                      | Boundary - minimum minus one                                               | Returns `false` | Lower limit -1                                         |
+| TC-023  | `hash` = 65-character hex string                     | Boundary - maximum plus one                                                | Returns `false` | Upper limit +1                                         |
+| TC-024  | `hash` = `""` (empty string)                         | Boundary - empty                                                           | Returns `false` | Empty input                                            |
+| TC-025  | `hash` = 64-character hex string (SHA-256 object ID) | Boundary - maximum length                                                  | Returns `true`  | Full SHA-256 ID                                        |
+| TC-026  | `hash` = `"zzzz"` (non-hex letters)                  | Type - non-hex character                                                   | Returns `false` | Character class check                                  |
+| TC-027  | `hash` = `"abcd\n"` (trailing newline)               | Validation - trailing newline rejected                                     | Returns `false` | Confirms that `$` does not act as a multiline boundary |
+| TC-028  | `hash` = `" abcd"` (leading space)                   | Validation - surrounding whitespace rejected                               | Returns `false` | Rejected without trimming                              |
+| TC-029  | `hash` = `"-abcd"` (option-like string)              | Validation - option-like argument rejected                                 | Returns `false` | Ensures no option is passed to Git arguments           |
+| TC-030  | `hash` = 41-character hex string                     | Boundary - above SHA-1 length                                              | Returns `true`  | First length above SHA-1                               |
+| TC-031  | `hash` = 63-character hex string                     | Boundary - maximum minus one                                               | Returns `true`  | Maximum minus one                                      |
 
 ### Failure-source inventory (include-or-justify) — Feature 052 additions (S7)
 
-| Failure source                                                            | Covering case or reason for exclusion                                                                                                                                    |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The minimum or maximum length changes in the move                         | TC-019, TC-021, TC-022, TC-023                                                                                                                                           |
-| Uppercase hashes wrongly rejected                                         | TC-020                                                                                                                                                                   |
-| Non-hex characters accepted                                               | TC-026                                                                                                                                                                   |
-| Leading / trailing whitespace or newlines allowed, giving a partial match | TC-027, TC-028                                                                                                                                                           |
-| Option-like strings passed to Git arguments                               | TC-029                                                                                                                                                                   |
-| 64-character SHA-256 accidentally added                                   | TC-025                                                                                                                                                                   |
-| Boundary values (0 / minimum / maximum / +/-1 / empty)                    | TC-021 (minimum), TC-022 (minimum-1), TC-019 (maximum), TC-023 (maximum+1), TC-024 (empty). Length 0 is the same input as TC-024, so they were merged                    |
-| Boundary values (NULL)                                                    | excluded(the argument is of type `string` and cannot be `null` / `undefined`. The empty string is verified by TC-024)                                                    |
-| External dependency failure                                               | excluded(regular expression check only, with no external dependency)                                                                                                     |
-| Exception thrown                                                          | excluded(a pure function returning `boolean` with no throw path)                                                                                                         |
-| Behavior change at each DataSource call site                              | excluded(covered per call site by existing sections such as `src/dataSource-test/01-history-diff-01.md` S27 TC-162. This change does not alter the helper's value range) |
+| Failure source                                                            | Covering case or reason for exclusion                                                                                                                                     |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The minimum or maximum length changes                                     | TC-021, TC-022, TC-023, TC-025, TC-031                                                                                                                                    |
+| Uppercase hashes wrongly rejected                                         | TC-020                                                                                                                                                                    |
+| Non-hex characters accepted                                               | TC-026                                                                                                                                                                    |
+| Leading / trailing whitespace or newlines allowed, giving a partial match | TC-027, TC-028                                                                                                                                                            |
+| Option-like strings passed to Git arguments                               | TC-029                                                                                                                                                                    |
+| SHA-256 IDs or long abbreviations rejected                                | TC-025, TC-030, TC-031                                                                                                                                                    |
+| Boundary values (0 / minimum / maximum / +/-1 / empty)                    | TC-021 (minimum), TC-022 (minimum-1), TC-025 (maximum), TC-023 (maximum+1), TC-031 (maximum-1), TC-024 (empty). Length 0 is the same input as TC-024, so they were merged |
+| Boundary values (NULL)                                                    | excluded(the argument is of type `string` and cannot be `null` / `undefined`. The empty string is verified by TC-024)                                                     |
+| External dependency failure                                               | excluded(regular expression check only, with no external dependency)                                                                                                      |
+| Exception thrown                                                          | excluded(a pure function returning `boolean` with no throw path)                                                                                                          |
+| Behavior change at each DataSource call site                              | excluded(covered per call site by existing sections such as `src/dataSource-test/01-history-diff-01.md` S27 TC-162)                                                       |
 
 **Failure-category coverage (diversity floor)**:
 
 - Validation: TC-027, TC-028, TC-029
 - Exception: excluded(no throw path)
 - External: excluded(no external dependency)
-- Boundary: TC-021, TC-022, TC-023, TC-024, TC-025
+- Boundary: TC-021, TC-022, TC-023, TC-024, TC-025, TC-030, TC-031
 - Type: TC-026
 
-**Failure/normal ratio (smoke detector)**: 2 normal cases (TC-019, TC-020), 9 failure cases (TC-021 to TC-029; cases whose `Perspective` starts with `Boundary` / `Type` / `Validation` are counted as failure cases). The ratio is 4.5 and not close (within a difference of 1), so re-deriving the inventory was judged unnecessary.
+**Failure/normal ratio (smoke detector)**: 2 normal cases (TC-019, TC-020) and 11 boundary, type or validation cases (TC-021 to TC-031), a ratio of 5.5. Accepted boundary values count as boundary cases.

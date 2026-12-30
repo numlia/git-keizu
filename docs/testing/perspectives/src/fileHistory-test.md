@@ -57,13 +57,14 @@ Perspectives that match the arrays in implementation plan §3.5 / §4 Task 2 imp
 
 > Origin: Feature 055-07 (light-spec-plan)
 > Added: 2026-09-08
+> Updated: 2026-12-30
 > Status: active
 > Supersedes: -
 > Signature: `parseFileHistoryRecords(stdout: string): FileHistoryRecordGroup[] | null`
 > Target Path: `src/fileHistory.ts` (`parseFileHistoryRecords()`; to be updated to a line range after implementation)
 > Test File: `tests/src/fileHistory.test.ts`
 
-Perspectives for parsing the byte layout in finalized spec 3.2.3 (`\x1e<hash>\x00<parents>\x00\x00\n<status>\x00<path>\x00`) fail-closed: malformed input returns `null` instead of a partial result (implementation plan §3.6). Hash validity is left to the existing `isValidCommitHash()` (4 to 40 hex digits).
+Perspectives for parsing the byte layout in finalized spec 3.2.3 (`\x1e<hash>\x00<parents>\x00\x00\n<status>\x00<path>\x00`) fail-closed: malformed input returns `null` instead of a partial result (implementation plan §3.6). Hash validity is left to the existing `isValidCommitHash()` (4 to 64 hex digits).
 
 | Case ID | Input / Precondition                                                                                                | Perspective (Normal / Validation / Exception / External / Boundary / Type) | Expected Result                                                                                                                                                                                                     | Notes                                               |
 | ------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |

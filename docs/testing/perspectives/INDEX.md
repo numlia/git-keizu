@@ -1,10 +1,10 @@
 # Test Perspectives Index
 
-> Auto-generated: 2026-12-29T19:17:19+09:00
+> Auto-generated: 2026-12-30T08:52:40+09:00
 > Total sources: 65
 > Total physical files: 115
 > Total sections: 698
-> Total cases: 4166
+> Total cases: 4168
 
 ## Source File -> Perspectives (Forward Lookup)
 
@@ -27,14 +27,14 @@
 | `src/config.ts` | single-file | `archive/src/config-test/2026-05-17-pre-sharding-config-test.md` | 1 | 14 | 79 | 2026-05-02 |
 | `src/config.ts` | sharded | `src/config-test/INDEX.md` | 5 | 20 | 101 | 2026-10-27 |
 | `src/dataSource.ts` | single-file | `archive/src/dataSource-test/2026-05-02-pre-sharding-dataSource-test.md` | 1 | 25 | 149 | 2026-04-04 |
-| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 59 | 416 | 2026-12-28 |
+| `src/dataSource.ts` | sharded | `src/dataSource-test/INDEX.md` | 11 | 59 | 416 | 2026-12-30 |
 | `src/diffDocProvider.ts` | single-file | `src/diffDocProvider-test.md` | 1 | 7 | 33 | 2026-07-04 |
 | `src/extension.ts` | single-file | `src/extension-test.md` | 1 | 9 | 41 | 2026-12-13 |
 | `src/extensionState.ts` | single-file | `src/extensionState-test.md` | 1 | 14 | 42 | 2026-07-04 |
-| `src/fileHistory.ts` | single-file | `src/fileHistory-test.md` | 1 | 10 | 88 | 2026-12-05 |
+| `src/fileHistory.ts` | single-file | `src/fileHistory-test.md` | 1 | 10 | 88 | 2026-12-30 |
 | `src/gitExecutable.ts` | single-file | `src/gitExecutable-test.md` | 1 | 1 | 6 | 2026-07-19 |
 | `src/gitGraphView.ts` | single-file | `archive/src/gitGraphView-test/2026-05-02-pre-sharding-gitGraphView-test.md` | 1 | 17 | 60 | 2026-03-20 |
-| `src/gitGraphView.ts` | sharded | `src/gitGraphView-test/INDEX.md` | 11 | 44 | 233 | 2026-12-28 |
+| `src/gitGraphView.ts` | sharded | `src/gitGraphView-test/INDEX.md` | 11 | 44 | 233 | 2026-12-30 |
 | `src/historicalImageFileSystem.ts` | single-file | `src/historicalImageFileSystem-test.md` | 1 | 1 | 4 | 2026-12-13 |
 | `src/i18n.ts` | single-file | `src/i18n-test.md` | 1 | 2 | 11 | 2026-08-25 |
 | `src/refValidation.ts` | single-file | `src/refValidation-test.md` | 1 | 2 | 20 | 2026-12-05 |
@@ -43,7 +43,7 @@
 | `src/savedDiffFileSystem.ts` | single-file | `src/savedDiffFileSystem-test.md` | 1 | 1 | 7 | 2026-11-28 |
 | `src/statusBarItem.ts` | single-file | `src/statusBarItem-test.md` | 1 | 3 | 13 | 2026-03-22 |
 | `src/types.ts` | single-file | `src/types-test.md` | 1 | 11 | 103 | 2026-12-28 |
-| `src/utils.ts` | single-file | `src/utils-test.md` | 1 | 6 | 26 | 2026-08-08 |
+| `src/utils.ts` | single-file | `src/utils-test.md` | 1 | 6 | 28 | 2026-12-30 |
 | `src/worktree.ts` | single-file | `src/worktree-test.md` | 1 | 2 | 21 | 2026-12-05 |
 | `src/worktreePath.ts` | single-file | `src/worktreePath-test.md` | 1 | 3 | 34 | 2026-10-27 |
 | `web/branchCleanupPanel.ts` | single-file | `web/branchCleanupPanel-test.md` | 1 | 7 | 53 | 2026-10-27 |

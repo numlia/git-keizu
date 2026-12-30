@@ -358,6 +358,9 @@ describe("resolving and traversing the committed file", () => {
     expect(head).toHaveLength(64);
     expect(await resolveFile("x")).toEqual(origin(repo, "x", head));
     expect(await ds.getFileHistory(repo, head, "x")).toMatchObject([{ hash: head, type: "A" }]);
+    expect(await ds.getFileHistory(repo, head, "x", fresh(), "worktree")).toMatchObject([
+      { hash: head, type: "A", historicalPath: "x" }
+    ]);
     expect(await ds.commitDetails(repo, head, false, false)).toMatchObject({
       hash: head,
       fileChanges: [{ newFilePath: "x", type: "A" }]
