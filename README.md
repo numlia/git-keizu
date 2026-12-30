@@ -73,6 +73,7 @@ Select a commit to inspect its files and diffs, or Ctrl/Cmd+click a second commi
 
 ![2-commit comparison](./resources/screenshots/commit-comparison.png)
 
+- Inspect commits and follow file history in both SHA-1 and SHA-256 repositories. Long commit IDs wrap in the details panel so you can read them in full.
 - Switch commit files between a folder tree and a flat list; long file rows scroll sideways, so change counts and row actions stay reachable.
 - Click a changed image in a commit's details to see the old and new versions side by side without a checkout; an added or deleted image opens on its own. PNG, JPEG, GIF, WebP, BMP, and ICO files are supported.
 - Open working-tree files directly from commit details; renamed files are resolved through Git rename tracking.

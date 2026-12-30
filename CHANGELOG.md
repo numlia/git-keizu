@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-30
+
+### Added
+
+- **SHA-256 repositories**: You can now open commit details, compare commits, follow file history, and create branches from commits in repositories with 64-character commit IDs. The graph also shows detached worktree labels, and Branch Cleanup can show branch status in these repositories.
+
+### Fixed
+
+- **Long commit IDs**: Commit and parent IDs now wrap in the details panel instead of being cut off when space is limited.
+
 ## [1.13.1] - 2026-12-29
 
 This release fixes **Push Tag**, which always pushed to a remote named `origin` ([#177](https://github.com/numlia/git-keizu/issues/177)).
@@ -805,7 +815,8 @@ This release is a codebase-wide correctness and robustness pass: 32 defects foun
 
 Initial release as Git Keizu — forked from [neo-git-graph](https://github.com/asispts/neo-git-graph) (originally [Git Graph](https://github.com/mhutchie/vscode-git-graph) by mhutchie, MIT).
 
-[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.13.1...HEAD
+[Unreleased]: https://github.com/numlia/git-keizu/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/numlia/git-keizu/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/numlia/git-keizu/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/numlia/git-keizu/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/numlia/git-keizu/compare/v1.11.0...v1.12.0
