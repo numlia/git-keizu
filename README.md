@@ -131,6 +131,8 @@ Create and manage Git worktrees without leaving the graph.
 
 - **Git 2.32 or later** is required. Viewing the changes contained in a stash entry uses `git stash show -u`, whose `-u` (`--include-untracked`) option was added in Git 2.32. Older Git versions are not supported.
 
+- **SHA-1 and SHA-256 repositories** are supported. If creating a stash in a SHA-256 repository fails with `Cannot save the current status`, try updating Git. We reproduced this error with Git 2.43.0 and confirmed that the same operation succeeds with Git 2.56.1.
+
 ## Reference
 
 ### Commands
